@@ -143,7 +143,7 @@ beforeEach(async () => {
       };
     }
   };
-  server = createApp({ auth, db }).listen(0);
+  server = createApp({ auth, db, deviceKeys: new Map([['sensor-1', 'test-device-key-0123456789']]) }).listen(0);
   await once(server, 'listening');
   const { port } = server.address();
   request = (path, { token, ...options } = {}) => fetch(`http://127.0.0.1:${port}${path}`, {
@@ -256,7 +256,7 @@ describe('System Admin API', () => {
     assert.equal(auth.users.has('admin-1'), true);
   });
 
-  it('restricts batch registration to supply chain operators while leaving sensor ingestion unchanged', async () => {
+  it('restricts batch registration to supply chain operators and accepts readings only from a known device', async () => {
     const batchBody = JSON.stringify({
       produce_type: 'Avocado',
       quantity: 10,
@@ -284,9 +284,10 @@ describe('System Admin API', () => {
 
     const sensorResponse = await request('/api/sensor-data', {
       method: 'POST',
+      headers: { 'x-device-key': 'test-device-key-0123456789' },
       body: JSON.stringify({
         device_id: 'sensor-1',
-        batch_id: 'BATCH-1',
+        batch_id: databaseWrites[0].value.batch_id,
         temperature: 4,
         humidity: 90
       })

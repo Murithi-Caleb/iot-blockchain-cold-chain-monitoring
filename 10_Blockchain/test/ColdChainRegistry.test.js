@@ -38,6 +38,15 @@ describe('ColdChainRegistry', () => {
     expect(record.timestamp).to.be.greaterThan(0n);
   });
 
+  it('lists every record anchored for a batch', async () => {
+    const { registry } = await deploy();
+    await registry.anchorRecord(recordId, batchKey, 0, dataHash);
+    await registry.anchorRecord(hash('record-2'), batchKey, 4, dataHash);
+
+    expect(await registry.getBatchRecordIds(batchKey)).to.deep.equal([recordId, hash('record-2')]);
+    expect(await registry.getBatchRecordIds(hash('other-batch'))).to.deep.equal([]);
+  });
+
   it('reports unknown records as non-existent', async () => {
     const { registry } = await deploy();
     const record = await registry.getRecord(hash('nope'));
@@ -74,9 +83,9 @@ describe('ColdChainRegistry', () => {
     const { registry } = await deploy();
     await expect(registry.anchorRecord(recordId, batchKey, 0, ZERO_BYTES32))
       .to.be.revertedWithCustomError(registry, 'EmptyHash');
-    await expect(registry.anchorRecord(recordId, batchKey, 4, dataHash))
+    await expect(registry.anchorRecord(recordId, batchKey, 5, dataHash))
       .to.be.revertedWithCustomError(registry, 'InvalidRecordType')
-      .withArgs(4);
+      .withArgs(5);
   });
 
   it('only authorised writers can anchor', async () => {

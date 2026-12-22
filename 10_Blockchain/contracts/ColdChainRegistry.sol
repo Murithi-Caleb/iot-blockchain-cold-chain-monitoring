@@ -18,7 +18,8 @@ contract ColdChainRegistry {
     //   1 = environmental readings digest
     //   2 = cold-chain event
     //   3 = buyer compliance decision (acceptance or rejection)
-    uint8 public constant MAX_RECORD_TYPE = 3;
+    //   4 = produce movement
+    uint8 public constant MAX_RECORD_TYPE = 4;
 
     struct Record {
         bytes32 dataHash;
@@ -31,6 +32,9 @@ contract ColdChainRegistry {
     address public owner;
     mapping(address => bool) public isWriter;
     mapping(bytes32 => Record) private records;
+    // Record IDs anchored for each batch, so a verifier can tell when the off-chain
+    // database has lost a record that once existed.
+    mapping(bytes32 => bytes32[]) private batchRecordIds;
 
     event RecordAnchored(
         bytes32 indexed recordId,
@@ -101,6 +105,7 @@ contract ColdChainRegistry {
             submitter: msg.sender,
             timestamp: anchoredAt
         });
+        batchRecordIds[batchKey].push(recordId);
 
         emit RecordAnchored(recordId, batchKey, recordType, dataHash, msg.sender, anchoredAt);
     }
@@ -128,6 +133,11 @@ contract ColdChainRegistry {
             record.submitter,
             record.timestamp
         );
+    }
+
+    /// @notice Every record ID ever anchored for a batch.
+    function getBatchRecordIds(bytes32 batchKey) external view returns (bytes32[] memory) {
+        return batchRecordIds[batchKey];
     }
 
     /// @notice Convenience check: does the record exist and does its anchored hash

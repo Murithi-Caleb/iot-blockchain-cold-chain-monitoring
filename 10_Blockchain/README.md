@@ -10,7 +10,7 @@ This folder holds the `ColdChainRegistry` smart contract (Solidity, Hardhat) tha
 |---|---|
 | Batch details; every temperature/humidity reading | One hash per batch registration |
 | Anchoring status and transaction hash (`BLOCKCHAIN_RECORD/...`) | One hash per digest of many sensor readings |
-| | (Reserved: cold-chain events, movement events) |
+| | One hash per resolved cold-chain event, movement and buyer decision |
 
 **Anchor:** record -> canonical JSON (sorted keys) -> SHA-256 -> `anchorRecord(recordId, batchKey, type, hash)`.
 **Verify:** read the record from Firebase *now* -> hash it again -> read the anchored hash from the chain -> equal means **Verified**, different means **Integrity check failed**.
@@ -28,9 +28,9 @@ Why this is tamper-resistant: the contract has no update or delete function and 
 **Honest limitations (also good for the evaluation chapter)**
 - The chain proves a record was **not changed after anchoring** and *when* it was anchored. It cannot prove a sensor reported the truth in the first place (garbage-in, garbage-out).
 - The backend wallet is a trusted writer. Readings are only protected from the moment a digest is anchored.
-- `POST /api/sensor-data` is still unauthenticated (device authentication is a planned follow-up).
+- Device keys stop outsiders from posting readings, but they travel over plain HTTP on the local network.
 - Public testnet, test funds only; not a production deployment.
-- Someone with Firebase admin access could delete the `BLOCKCHAIN_RECORD` index. Verification would then report "not anchored", while the chain's `RecordAnchored` events still hold the evidence.
+- The contract lists every record anchored per batch, so deleting database rows is detected. Deleting a whole batch leaves no page to verify it from, although the chain still holds its records.
 
 ## Prerequisites
 
@@ -51,7 +51,7 @@ npm install
 npx hardhat compile
 npx hardhat test
 ```
-Expected: `ColdChainRegistry` shows 8 passing tests, followed by a gas table (useful numbers for your evaluation: gas per `anchorRecord`).
+Expected: `ColdChainRegistry` shows 9 passing tests, followed by a gas table (useful numbers for your evaluation: gas per `anchorRecord`).
 
 ### 2. Run a local blockchain and deploy to it (no accounts, no internet needed)
 Terminal A (leave running):
@@ -85,7 +85,7 @@ Run the backend tests (`npm test`), then `npm start`. The log should say **Block
 ### 4. Try the full flow
 1. Start the frontend (`cd 08_Frontend; npm run dev`) and sign in as an **operator**. Register a batch.
 2. Sign in as a traceability user (or stay as operator) and open the batch (Operator > Produce Batches > **Monitor**). Under **Blockchain verification** the registration shows *Pending*, then **Verified**.
-3. Generate readings: edit `07_Backend/mockSensor.js` so `BATCH_ID` is your batch ID, run `node mockSensor.js` for a minute, stop it.
+3. Generate readings: in `07_Backend` run `node mockSensor.js <batch ID>` for a minute, then stop it (needs `DEVICE_API_KEYS` in `.env`).
 4. As the operator, click **Anchor sensor readings**. A *Sensor readings digest* row appears and turns **Verified**.
 5. **Tamper test:** in the Firebase console (Realtime Database), change a value under `ENVIRONMENTAL_READING/<batchId>/...` (e.g. a temperature) or `PRODUCE_BATCH/<batchId>/quantity`. Click **Re-verify**: the page shows **Integrity check failed**. Restore the value and it returns to **Verified**. This is your demonstration for Research Question 2.
 

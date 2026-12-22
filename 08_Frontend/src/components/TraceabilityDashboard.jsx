@@ -8,11 +8,11 @@ import {
   DEFAULT_THRESHOLDS,
   evaluateValue,
   isExcursion,
-  useRecordedReadings,
-  useSimulatedTelemetry
+  useRecordedReadings
 } from '../lib/telemetry';
 import DashboardLayout from './layout/DashboardLayout';
 import { BatchEventsPanel } from './Events';
+import MovementPanel from './MovementPanel';
 import CompliancePanel from './CompliancePanel';
 import { useBatchThresholds } from '../lib/thresholds';
 import TelemetryChart from './TelemetryChart';
@@ -58,9 +58,7 @@ export default function TraceabilityDashboard() {
       items.push({ id: 'home', label: 'My workspace', to: ROLE_HOME[session.role] });
     }
     items.push(
-      { id: 'trace', label: 'Traceability', to: '/traceability' },
-      { heading: 'Planned modules' },
-      { id: 'alerts', label: 'Alerts', planned: true }
+      { id: 'trace', label: 'Traceability', to: '/traceability' }
     );
     return items;
   }, [session]);
@@ -83,10 +81,7 @@ export default function TraceabilityDashboard() {
         {batchId ? (
           <BatchRecord key={batchId} rawId={batchId} />
         ) : (
-          <>
-            <RecentBatches onSelect={lookup} />
-            <EnvironmentalPanel batchId={null} />
-          </>
+          <RecentBatches onSelect={lookup} />
         )}
       </div>
     </DashboardLayout>
@@ -186,8 +181,9 @@ function BatchRecord({ rawId }) {
   // Bumped after a buyer decision so the blockchain panel re-checks (the decision is anchored in the background).
   const [verifyKey, setVerifyKey] = useState(0);
 
-  const load = useCallback(async () => {
-    setState({ loading: true, batch: null, notFound: false, error: '' });
+  // `silent` refreshes in place, without replacing the page with a spinner.
+  const load = useCallback(async (silent = false) => {
+    if (!silent) setState({ loading: true, batch: null, notFound: false, error: '' });
     try {
       const response = await api.get(`/api/batches/${encodeURIComponent(batchId)}`);
       setState({ loading: false, batch: response.data.data, notFound: false, error: '' });
@@ -219,7 +215,7 @@ function BatchRecord({ rawId }) {
       <Panel>
         <EmptyState
           title="Batch could not be loaded"
-          action={<button type="button" className="btn btn--secondary" onClick={load}>Try again</button>}
+          action={<button type="button" className="btn btn--secondary" onClick={() => load()}>Try again</button>}
         >
           {state.error}
         </EmptyState>
@@ -257,41 +253,46 @@ function BatchRecord({ rawId }) {
 
       <BatchEventsPanel batchId={batch.batch_id} />
 
+      <MovementPanel
+        batch={batch}
+        refreshKey={verifyKey}
+        onRecorded={() => {
+          load(true);
+          setTimeout(() => setVerifyKey((key) => key + 1), 1200);
+        }}
+      />
+
       <CompliancePanel
         batchId={batch.batch_id}
         onDecided={() => setTimeout(() => setVerifyKey((key) => key + 1), 1200)}
       />
 
       <VerificationPanel batchId={batch.batch_id} refreshKey={verifyKey} />
-
-      <Panel
-        title="Traceability record"
-        description="These parts of the full traceability record are not implemented yet."
-      >
-        <div className="planned-grid">
-          <div className="planned-card">
-            <h3>Movement history <StatusBadge>Planned</StatusBadge></h3>
-            <p>Custody and location changes along the supply chain will appear here as a timeline.</p>
-          </div>
-        </div>
-      </Panel>
     </>
   );
 }
 
-// Environmental conditions. Shows RECORDED readings when the batch has any; otherwise
-// falls back to SIMULATED demonstration telemetry (always labelled as such).
-// To go fully live later, remove the fallback branch; the chart and stats stay as is.
+// Recorded environmental conditions of one batch.
 function EnvironmentalPanel({ batchId }) {
   const recorded = useRecordedReadings(batchId);
   const limits = useBatchThresholds(batchId);
   const thresholds = limits.thresholds || DEFAULT_THRESHOLDS;
-  const hasRecorded = recorded.readings.length > 0;
-  const simulated = useSimulatedTelemetry({ enabled: !recorded.loading && !hasRecorded });
-
-  const data = hasRecorded ? recorded.readings : simulated;
-  const source = hasRecorded ? 'recorded' : 'simulated';
+  const data = recorded.readings;
   const latest = data[data.length - 1];
+
+  if (recorded.loading || !latest) {
+    return (
+      <Panel title="Environmental monitoring">
+        {recorded.loading ? (
+          <LoadingState label="Loading environmental readings…" />
+        ) : (
+          <EmptyState title={recorded.error ? 'Readings could not be loaded' : 'No sensor readings yet'}>
+            {recorded.error || 'Readings appear here once a sensor reports for this batch.'}
+          </EmptyState>
+        )}
+      </Panel>
+    );
+  }
 
   const temperatureState = evaluateValue(latest.temperature, thresholds.temperature);
   const humidityState = evaluateValue(latest.humidity, thresholds.humidity);
@@ -299,78 +300,51 @@ function EnvironmentalPanel({ batchId }) {
   const [tempVariant, tempText] = RANGE_BADGE[temperatureState];
   const [humVariant, humText] = RANGE_BADGE[humidityState];
   const outOfRange = temperatureState !== 'within' || humidityState !== 'within';
-
   const { temperature: tempRange, humidity: humRange } = thresholds;
 
   return (
     <Panel
       title="Environmental monitoring"
-      description={source === 'recorded'
-        ? `Recorded by ${recorded.deviceId || 'sensor device'}; refreshes every 10 seconds.`
-        : 'Temperature and humidity (ESP32 / DHT22 data stream preview).'}
-      actions={
-        source === 'recorded'
-          ? <StatusBadge variant="ok">Recorded sensor data</StatusBadge>
-          : <StatusBadge variant="warn">SIMULATED</StatusBadge>
-      }
+      description={`Recorded by ${recorded.deviceId || 'sensor device'}; refreshes every 10 seconds.`}
+      actions={<StatusBadge variant="ok">Recorded sensor data</StatusBadge>}
     >
-      {recorded.loading ? (
-        <LoadingState label="Loading environmental readings…" />
-      ) : (
-        <div className="stack">
-          {recorded.error && <Notice variant="warning">{recorded.error}</Notice>}
-          {source === 'simulated' && (
-            <Notice variant="info">
-              {batchId
-                ? 'No sensor readings have been recorded for this batch yet. The chart shows simulated demonstration telemetry generated in your browser; it is not data from this batch.'
-                : 'Demonstration mode: telemetry is simulated in your browser to preview the live monitoring display. Open a batch to see its recorded readings.'}
-            </Notice>
-          )}
-          {outOfRange && (
-            <Notice variant="warning" title="Latest reading is outside the acceptable range">
-              {source === 'simulated' ? 'This is a simulated reading. ' : ''}
-              Check the values below against the {tempRange.min}–{tempRange.max} {tempRange.unit} and {humRange.min}–{humRange.max}{humRange.unit} range.
-            </Notice>
-          )}
+      <div className="stack">
+        {recorded.error && <Notice variant="warning">{recorded.error}</Notice>}
+        {outOfRange && (
+          <Notice variant="warning" title="Latest reading is outside the acceptable range">
+            Check the values below against the {tempRange.min}–{tempRange.max} {tempRange.unit} and {humRange.min}–{humRange.max}{humRange.unit} range.
+          </Notice>
+        )}
 
-          <div className="stat-grid">
-            <StatCard
-              label="Temperature"
-              value={`${latest.temperature.toFixed(1)} ${tempRange.unit}`}
-              badge={<StatusBadge variant={tempVariant}>{tempText}</StatusBadge>}
-              meta={`Range ${tempRange.min}–${tempRange.max} ${tempRange.unit}`}
-            />
-            <StatCard
-              label="Humidity"
-              value={`${latest.humidity.toFixed(1)}${humRange.unit}`}
-              badge={<StatusBadge variant={humVariant}>{humText}</StatusBadge>}
-              meta={`Range ${humRange.min}–${humRange.max}${humRange.unit}`}
-            />
-            <StatCard
-              label="Readings outside range"
-              value={`${excursions} of ${data.length}`}
-              meta={source === 'simulated' ? 'Simulated readings in view' : 'Most recent readings in view'}
-            />
-            <StatCard label="Last reading" value={latest.time} meta={source === 'simulated' ? 'Simulated clock' : 'Device timestamp'} />
-          </div>
-
-          <TelemetryChart data={data} thresholds={thresholds} />
-          <p className="legend-note">
-            Dotted lines mark the acceptable temperature range ({tempRange.min}–{tempRange.max} {tempRange.unit}),{' '}
-            {limits.info
-              ? `from the ${limits.info.source === 'produce' ? `${limits.info.label} profile` : 'default profile'}.`
-              : 'a placeholder shown until the batch\'s profile loads.'}{' '}
-            {source === 'simulated'
-              ? 'The simulated preview never creates alerts.'
-              : 'Excursions in recorded readings appear under Cold-chain events.'}
-          </p>
-          {source === 'recorded' && (
-            <p className="legend-note">
-              Showing the latest {data.length} recorded readings. <Link to="/traceability">Look up another batch</Link>.
-            </p>
-          )}
+        <div className="stat-grid">
+          <StatCard
+            label="Temperature"
+            value={`${latest.temperature.toFixed(1)} ${tempRange.unit}`}
+            badge={<StatusBadge variant={tempVariant}>{tempText}</StatusBadge>}
+            meta={`Range ${tempRange.min}–${tempRange.max} ${tempRange.unit}`}
+          />
+          <StatCard
+            label="Humidity"
+            value={`${latest.humidity.toFixed(1)}${humRange.unit}`}
+            badge={<StatusBadge variant={humVariant}>{humText}</StatusBadge>}
+            meta={`Range ${humRange.min}–${humRange.max}${humRange.unit}`}
+          />
+          <StatCard label="Readings outside range" value={`${excursions} of ${data.length}`} meta="Most recent readings in view" />
+          <StatCard label="Last reading" value={latest.time} meta="Server receive time" />
         </div>
-      )}
+
+        <TelemetryChart data={data} thresholds={thresholds} />
+        <p className="legend-note">
+          Dotted lines mark the acceptable temperature range ({tempRange.min}–{tempRange.max} {tempRange.unit}),{' '}
+          {limits.info
+            ? `from the ${limits.info.source === 'produce' ? `${limits.info.label} profile` : 'default profile'}.`
+            : 'a placeholder shown until the batch\'s profile loads.'}{' '}
+          Excursions appear under Cold-chain events.
+        </p>
+        <p className="legend-note">
+          Showing the latest {data.length} recorded readings. <Link to="/traceability">Look up another batch</Link>.
+        </p>
+      </div>
     </Panel>
   );
 }

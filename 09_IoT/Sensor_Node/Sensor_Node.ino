@@ -21,7 +21,8 @@
 
   Libraries (Library Manager): "DHT sensor library" (Adafruit) + "Adafruit Unified Sensor".
   Everything else ships with the ESP8266 board package.
-  Files: this sketch and secrets.h must be in the same folder, named CLB_Backend.
+  Files: this sketch and secrets.h must be in the same folder, named Sensor_Node.
+  Copy secrets.example.h to secrets.h before compiling.
 */
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
@@ -181,7 +182,9 @@ void postReading() {
   else {
     postsFail++;
     if (code <= 0) lastNote = "backend unreachable (check IP, port, firewall, same Wi-Fi)";
-    else if (code == 400) lastNote = "backend rejected the data (check the batch ID)";
+    else if (code == 401) lastNote = "device key rejected (compare DEVICE_KEY with DEVICE_API_KEYS)";
+    else if (code == 404) lastNote = "batch not registered (check the batch ID)";
+    else if (code == 400) lastNote = "backend rejected the data (check the batch ID and sensors)";
     else lastNote = "unexpected backend reply";
   }
 }

@@ -17,7 +17,6 @@ const auth = {
     return TOKENS[token];
   }
 };
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PROFILE = { produce_type: 'Avocado', temperature_min: 5, temperature_max: 7, humidity_min: 85, humidity_max: 90 };
 
 let server; let app; let db; let ledger; let request;
@@ -25,14 +24,14 @@ let server; let app; let db; let ledger; let request;
 async function start(withLedger) {
   db = createFakeDb();
   ledger = withLedger ? createFakeLedger() : null;
-  app = createApp({ auth, db, ledger });
+  app = createApp({ auth, db, ledger, deviceKeys: new Map([['ESP32-1', 'test-device-key-0123456789']]) });
   server = app.listen(0);
   await once(server, 'listening');
   const { port } = server.address();
-  request = (path, { token, body, ...o } = {}) => fetch(`http://127.0.0.1:${port}${path}`, {
+  request = (path, { token, body, headers, ...o } = {}) => fetch(`http://127.0.0.1:${port}${path}`, {
     ...o,
     body: body === undefined ? undefined : JSON.stringify(body),
-    headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+    headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers }
   });
 }
 afterEach(async () => { server.close(); await once(server, 'close'); });
@@ -43,11 +42,10 @@ async function newBatch() {
   await app.locals.settleBackgroundJobs();
   return id;
 }
-// Sends sensor readings like the ESP32 would (unauthenticated) and waits for processing.
+// Sends sensor readings like the device would and waits for processing.
 async function send(batchId, temperature, humidity = 87) {
-  const res = await request('/api/sensor-data', { method: 'POST', body: { device_id: 'ESP32-1', batch_id: batchId, temperature, humidity } });
+  const res = await request('/api/sensor-data', { method: 'POST', headers: { 'x-device-key': 'test-device-key-0123456789' }, body: { device_id: 'ESP32-1', batch_id: batchId, temperature, humidity } });
   assert.equal(res.status, 201);
-  await sleep(3); // reading IDs are millisecond timestamps
 }
 const getJson = async (path, token) => (await request(path, { token })).json();
 
@@ -112,9 +110,14 @@ describe('excursion events from sensor ingestion', () => {
     assert.deepEqual(batchLimits.temperature, { min: 5, max: 7 });
   });
 
-  it('never rejects a reading, even for an unknown batch', async () => {
-    await send('BATCH-999', 99, 1);
-    assert.equal([...db.store.keys()].some((k) => k.startsWith('COLD_CHAIN_EVENT')), false);
+  it('refuses readings for a batch that was never registered', async () => {
+    const response = await request('/api/sensor-data', {
+      method: 'POST',
+      headers: { 'x-device-key': 'test-device-key-0123456789' },
+      body: { device_id: 'ESP32-1', batch_id: 'BATCH-999', temperature: 50, humidity: 1 }
+    });
+    assert.equal(response.status, 404);
+    assert.equal(db.store.size, 0);
   });
 
   it('filters alerts across batches and lets only operators acknowledge', async () => {

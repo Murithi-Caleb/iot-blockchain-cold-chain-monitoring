@@ -35,9 +35,15 @@ function createLedger({ contract, explorerTxUrl = '', getOverrides = null }) {
       return {
         exists: true,
         dataHash: record.dataHash,
+        recordType: Number(record.recordType),
         timestamp: Number(record.timestamp),
         submitter: record.submitter
       };
+    },
+
+    // Every record ID ever anchored for a batch.
+    async listBatchRecordIds(batchKey) {
+      return [...await contract.getBatchRecordIds(batchKey)];
     },
 
     explorerUrl(txHash) {
@@ -65,7 +71,12 @@ function createLedgerFromEnv(env = process.env) {
   const abi = require('./abi');
 
   const chainId = env.BLOCKCHAIN_CHAIN_ID ? Number(env.BLOCKCHAIN_CHAIN_ID) : null;
-  const providerOptions = { batchMaxCount: 1 }; // public RPCs often limit batched calls
+  const providerOptions = {
+    batchMaxCount: 1, // public RPCs often limit batched calls
+    // ethers briefly caches replies, including the wallet's next nonce. On a fast chain the
+    // next transaction would then reuse a nonce and be rejected, so caching is off.
+    cacheTimeout: -1
+  };
   if (chainId) {
     providerOptions.staticNetwork = Network.from(chainId); // skip repeated network detection
   }

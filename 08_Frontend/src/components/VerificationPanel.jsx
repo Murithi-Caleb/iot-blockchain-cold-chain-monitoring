@@ -23,6 +23,7 @@ const RECORD_STATE = {
   verified: ['ok', 'Verified'],
   tampered: ['danger', 'Mismatch'],
   missing_on_chain: ['danger', 'Missing on chain'],
+  missing_from_database: ['danger', 'Erased from database'],
   pending: ['info', 'Pending'],
   failed: ['warn', 'Failed'],
   unavailable: ['neutral', 'Unavailable']
@@ -32,7 +33,8 @@ const RECORD_LABEL = {
   BATCH_REGISTRATION: 'Batch registration',
   READINGS_DIGEST: 'Sensor readings digest',
   COLD_CHAIN_EVENT: 'Cold-chain event',
-  COMPLIANCE_DECISION: 'Buyer compliance decision'
+  COMPLIANCE_DECISION: 'Buyer compliance decision',
+  MOVEMENT: 'Produce movement'
 };
 
 const shorten = (value) => (value && value.length > 20 ? `${value.slice(0, 10)}…${value.slice(-6)}` : value || '—');
@@ -103,6 +105,7 @@ export default function VerificationPanel({ batchId, refreshKey = 0 }) {
           <div className="table__primary">{RECORD_LABEL[record.record_type] || record.record_type}</div>
           {record.reading_count ? <div className="table__secondary">{record.reading_count} readings</div> : null}
           {record.event_id ? <div className="table__secondary mono">{record.event_id}</div> : null}
+          {record.movement_id ? <div className="table__secondary mono">{record.movement_id}</div> : null}
           {record.decision ? <div className="table__secondary">{record.decision === 'accepted' ? 'Accepted' : 'Rejected'}</div> : null}
         </>
       )
@@ -217,6 +220,14 @@ export default function VerificationPanel({ batchId, refreshKey = 0 }) {
                 onClick={() => startAnchoring('events/anchor', 'Anchoring resolved cold-chain events…')}
               >
                 Anchor cold-chain events
+              </button>
+              <button
+                type="button"
+                className="btn btn--secondary"
+                disabled={busy}
+                onClick={() => startAnchoring('movements/anchor', 'Anchoring recorded movements…')}
+              >
+                Anchor movements
               </button>
             </div>
           )}

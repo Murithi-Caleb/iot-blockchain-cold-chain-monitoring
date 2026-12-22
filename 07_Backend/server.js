@@ -13,10 +13,19 @@ const { createColdChainService } = require('./coldchain/service');
 const { createColdChainRouter } = require('./coldchain/routes');
 const { createComplianceService } = require('./compliance/service');
 const { createComplianceRouter } = require('./compliance/routes');
+const { createMovementService } = require('./movement/service');
+const { createMovementRouter } = require('./movement/routes');
+const {
+  deviceKeyMatches,
+  nextTimestamp,
+  parseDeviceKeys,
+  validateReading
+} = require('./ingestion');
 
 // `ledger` is optional. When it is null/omitted the blockchain features are switched
 // off and every other endpoint behaves exactly as before.
-function createApp({ auth, db, ledger = null }) {
+// `deviceKeys` maps device IDs to their secret keys; without any, sensor uploads are refused.
+function createApp({ auth, db, ledger = null, deviceKeys = new Map() }) {
   if (!auth || !db) {
     throw new Error('Firebase Auth and Realtime Database instances are required.');
   }
@@ -24,6 +33,7 @@ function createApp({ auth, db, ledger = null }) {
   const blockchain = ledger ? createBlockchainService({ db, ledger }) : null;
   const coldChain = createColdChainService({ db });
   const compliance = createComplianceService({ db, blockchain });
+  const movement = createMovementService({ db });
 
   // Anchoring waits for a blockchain transaction to be mined, which can take several
   // seconds. It runs in the background so API responses stay fast; progress is stored
@@ -117,7 +127,7 @@ function createApp({ auth, db, ledger = null }) {
         quantity,
         source_location,
         registration_date,
-        status: 'In Transit'
+        status: 'Registered'
       };
 
       await db.ref(`PRODUCE_BATCH/${batch_id}`).set(batchData);
@@ -226,6 +236,17 @@ function createApp({ auth, db, ledger = null }) {
     }
   }));
 
+  // --- Produce movement ------------------------------------------------------
+  app.use('/api', createMovementRouter({
+    authMiddleware: createAuthMiddleware(auth),
+    requireOperator,
+    requireBatchViewer,
+    movement,
+    onRecorded: (record) => {
+      if (blockchain) runInBackground(blockchain.anchorMovement(record.batch_id, record.movement_id));
+    }
+  }));
+
   // --- Blockchain integrity endpoints ---------------------------------------
   // Only SHA-256 fingerprints are written on-chain; batch details and sensor readings
   // stay in the database and are re-hashed when verifying.
@@ -300,6 +321,18 @@ function createApp({ auth, db, ledger = null }) {
       }
     });
 
+  // Anchor (or retry) every recorded movement of the batch.
+  app.post('/api/batches/:batchId/movements/anchor', createAuthMiddleware(auth), requireOperator,
+    requireValidBatchId, requireLedger, async (req, res) => {
+      try {
+        const job = await blockchain.startMovementsAnchoring(req.params.batchId);
+        runInBackground(job.done);
+        return res.status(202).json({ message: 'Anchoring started.', data: { movement_count: job.movementCount } });
+      } catch (error) {
+        return sendServiceError(res, error);
+      }
+    });
+
   // Retry anchoring a stored compliance decision (the buyer who decided can retry it).
   app.post('/api/batches/:batchId/compliance/anchor', createAuthMiddleware(auth), requireTraceabilityUser,
     requireValidBatchId, requireLedger, async (req, res) => {
@@ -333,18 +366,28 @@ function createApp({ auth, db, ledger = null }) {
 
   app.post('/api/sensor-data', async (req, res) => {
     try {
-      const { device_id, batch_id, temperature, humidity } = req.body;
+      const body = req.body && typeof req.body === 'object' ? req.body : {};
+      const { device_id, batch_id, temperature, humidity } = body;
 
-      if (!device_id || !batch_id || temperature == null || humidity == null) {
-        return res.status(400).json({ error: 'Invalid sensor payload.' });
+      if (deviceKeys.size === 0) {
+        return res.status(503).json({ error: 'No sensor devices are configured on this server.' });
+      }
+      if (!deviceKeyMatches(deviceKeys, device_id, req.get('x-device-key'))) {
+        console.warn('Rejected a sensor upload with a missing or wrong device key.');
+        return res.status(401).json({ error: 'Unknown device or wrong device key.' });
       }
 
-      if (typeof temperature !== 'number' || typeof humidity !== 'number') {
-        return res.status(400).json({ error: 'Sensor values must be numeric.' });
+      const invalid = validateReading({ batch_id, temperature, humidity }, BATCH_ID_PATTERN);
+      if (invalid) return res.status(400).json({ error: invalid });
+
+      const batch = await db.ref(`PRODUCE_BATCH/${batch_id}`).once('value');
+      if (!batch.val()) {
+        return res.status(404).json({ error: 'No batch found for that traceability ID.' });
       }
 
-      const reading_id = `READING-${Date.now()}`;
-      const recorded_at = new Date().toISOString();
+      const timestamp = nextTimestamp();
+      const reading_id = `READING-${timestamp}`;
+      const recorded_at = new Date(timestamp).toISOString();
       const sensorData = {
         reading_id,
         device_id,
@@ -360,16 +403,14 @@ function createApp({ auth, db, ledger = null }) {
       // resolve cold-chain events. This runs after the reading is safely stored and in the
       // background, so a monitoring problem can never reject or slow down a sensor upload.
       // Events that just resolved are then anchored on the blockchain (if enabled).
-      if (BATCH_ID_PATTERN.test(batch_id)) {
-        runInBackground(
-          coldChain.evaluateReading(sensorData).then(async (result) => {
-            if (!blockchain) return;
-            for (const event of result.resolved) {
-              await blockchain.anchorEvent(event.batch_id, event.event_id);
-            }
-          })
-        );
-      }
+      runInBackground(
+        coldChain.evaluateReading(sensorData).then(async (result) => {
+          if (!blockchain) return;
+          for (const event of result.resolved) {
+            await blockchain.anchorEvent(event.batch_id, event.event_id);
+          }
+        })
+      );
 
       return res.status(201).json({
         message: 'Sensor data recorded successfully.',
@@ -419,7 +460,11 @@ if (require.main === module) {
     console.log(ledger
       ? 'Blockchain ledger enabled.'
       : 'Blockchain ledger disabled (set BLOCKCHAIN_RPC_URL, BLOCKCHAIN_PRIVATE_KEY and BLOCKCHAIN_CONTRACT_ADDRESS to enable).');
-    const app = createApp({ auth, db, ledger });
+    const deviceKeys = parseDeviceKeys(process.env.DEVICE_API_KEYS);
+    if (deviceKeys.size === 0) {
+      console.warn('No DEVICE_API_KEYS configured: sensor uploads will be refused.');
+    }
+    const app = createApp({ auth, db, ledger, deviceKeys });
     const port = process.env.PORT || 5000;
     app.listen(port, () => {
       console.log(`Cold Chain Backend running on port ${port}`);

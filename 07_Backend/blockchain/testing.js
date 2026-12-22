@@ -76,8 +76,12 @@ function createFakeLedger() {
       if (this.readFails) throw new Error('rpc down');
       const record = chain.get(recordId);
       return record
-        ? { exists: true, dataHash: record.dataHash, timestamp: 1700000000, submitter: '0xabc' }
+        ? { exists: true, dataHash: record.dataHash, recordType: record.recordType, timestamp: 1700000000, submitter: '0xabc' }
         : { exists: false, dataHash: null, timestamp: 0, submitter: null };
+    },
+    async listBatchRecordIds(batchKey) {
+      if (this.readFails) throw new Error('rpc down');
+      return [...chain.entries()].filter(([, record]) => record.batchKey === batchKey).map(([id]) => id);
     },
     explorerUrl: (txHash) => `https://explorer.test/tx/${txHash}`
   };

@@ -20,10 +20,7 @@ const NAV_ITEMS = [
   { id: 'register', label: 'Register Batch' },
   { id: 'batches', label: 'Produce Batches' },
   { id: 'alerts', label: 'Alerts' },
-  { id: 'events', label: 'Cold Chain Events' },
-  { heading: 'Planned modules' },
-  { id: 'monitoring', label: 'Environmental Monitoring', planned: true },
-  { id: 'movement', label: 'Produce Movement', planned: true }
+  { id: 'events', label: 'Cold Chain Events' }
 ];
 
 const PRODUCE_SUGGESTIONS = ['Avocados', 'French beans', 'Snow peas', 'Mangoes', 'Passion fruit', 'Cut flowers'];

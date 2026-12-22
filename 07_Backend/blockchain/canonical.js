@@ -16,7 +16,8 @@ const RECORD_TYPES = Object.freeze({
   BATCH_REGISTRATION: 0,
   READINGS_DIGEST: 1,
   COLD_CHAIN_EVENT: 2, // reserved: alerts/excursions phase
-  COMPLIANCE_DECISION: 3 // buyer's acceptance or rejection (certificate of compliance)
+  COMPLIANCE_DECISION: 3, // buyer's acceptance or rejection (certificate of compliance)
+  MOVEMENT: 4 // one recorded produce movement
 });
 
 const RECORD_TYPE_NAMES = Object.freeze(
@@ -146,7 +147,27 @@ function complianceDecisionPayload(decision) {
     event_count: decision.event_count,
     critical_event_count: decision.critical_event_count,
     events_digest: decision.events_digest,
-    conditions_met: decision.conditions_met
+    conditions_met: decision.conditions_met,
+    // Added in evidence version 2; absent on older decisions so their hashes still match.
+    ...(decision.evidence_version ? {
+      evidence_version: decision.evidence_version,
+      evidence_event_ids: decision.evidence_event_ids ?? []
+    } : {})
+  };
+}
+
+function movementPayload(movement) {
+  return {
+    movement_id: movement.movement_id,
+    batch_id: movement.batch_id,
+    stage: movement.stage,
+    from_location: movement.from_location,
+    to_location: movement.to_location,
+    transport_unit: movement.transport_unit ?? null,
+    note: movement.note ?? null,
+    recorded_by: movement.recorded_by,
+    recorded_uid: movement.recorded_uid ?? null,
+    moved_at: movement.moved_at
   };
 }
 
@@ -160,6 +181,7 @@ module.exports = {
   complianceDecisionPayload,
   deriveKey,
   hashPayload,
+  movementPayload,
   readingsDigestPayload,
   sha256Hex
 };

@@ -18,6 +18,7 @@ const {
   readingsDigestPayload
 } = require('../blockchain/canonical');
 const { resolveProfile } = require('../coldchain/profiles');
+const { EVIDENCE_VERSION } = require('./evidence');
 
 const DECISIONS = Object.freeze(['accepted', 'rejected']);
 const MAX_NOTE_LENGTH = 280;
@@ -180,6 +181,8 @@ function createComplianceService({ db, blockchain = null, now = () => new Date()
 
       const evidence = await gatherEvidence(batchId);
       const checks = await evaluateChecks(batchId, evidence);
+      // Open excursions still change, so only resolved ones can be sealed as evidence.
+      const sealed = evidence.events.filter((event) => event.status === 'resolved');
       const eligible = isEligible(checks);
       if (decision === 'accepted' && !eligible) {
         throw new ServiceError('NOT_ELIGIBLE', 'This batch does not meet the conditions for a certificate of compliance.', { checks });
@@ -205,7 +208,9 @@ function createComplianceService({ db, blockchain = null, now = () => new Date()
         readings_digest: hashPayload(readingsDigestPayload(evidence.readings)),
         event_count: evidence.events.length,
         critical_event_count: evidence.events.filter((event) => event.severity === 'critical').length,
-        events_digest: hashPayload(evidence.events.map(coldChainEventPayload)),
+        events_digest: hashPayload(sealed.map(coldChainEventPayload)),
+        evidence_version: EVIDENCE_VERSION,
+        ...(sealed.length ? { evidence_event_ids: sealed.map((event) => event.event_id) } : {}),
         conditions_met: eligible
       };
       await db.ref(path).set(record);

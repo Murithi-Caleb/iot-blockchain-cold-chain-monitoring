@@ -23,8 +23,10 @@ const {
   complianceDecisionPayload,
   deriveKey,
   hashPayload,
+  movementPayload,
   readingsDigestPayload
 } = require('./canonical');
+const { evidenceIntact } = require('../compliance/evidence');
 
 const REGISTRATION_KEY = 'registration';
 const DECISION_KEY = 'decision';
@@ -270,6 +272,43 @@ function createBlockchainService({ db, ledger, now = () => new Date().toISOStrin
     };
   }
 
+  // Anchors one recorded movement. A movement never changes after it is recorded.
+  async function startMovementAnchor(batchId, movementId) {
+    const movement = await readValue(`PRODUCE_MOVEMENT/${batchId}/${movementId}`);
+    if (!movement) throw new ServiceError('MOVEMENT_NOT_FOUND', 'No such movement record.');
+    const recordKey = `movement-${movementId}`;
+    return {
+      recordKey,
+      done: anchor({
+        batchId,
+        recordKey,
+        recordType: RECORD_TYPES.MOVEMENT,
+        dataHash: hashPayload(movementPayload(movement)),
+        meta: { movement_id: movementId }
+      })
+    };
+  }
+
+  // Anchors (or retries) every movement of a batch that is not confirmed yet.
+  async function startMovementsAnchoring(batchId) {
+    const batch = await readBatch(batchId);
+    if (!batch) throw new ServiceError('BATCH_NOT_FOUND', 'No batch found for that traceability ID.');
+    const ids = Object.keys((await readValue(`PRODUCE_MOVEMENT/${batchId}`)) || {}).sort(compareKeys);
+    if (ids.length === 0) {
+      throw new ServiceError('NO_MOVEMENTS', 'No movements have been recorded for this batch yet.');
+    }
+    return {
+      movementCount: ids.length,
+      done: (async () => {
+        const results = [];
+        for (const id of ids) {
+          results.push(await (await startMovementAnchor(batchId, id)).done);
+        }
+        return results;
+      })()
+    };
+  }
+
   // Recompute the fingerprint from the database as it is NOW. Returns null if the
   // source data no longer exists.
   async function recomputeHash(batchId, record) {
@@ -298,6 +337,12 @@ function createBlockchainService({ db, ledger, now = () => new Date().toISOStrin
       return decision ? hashPayload(complianceDecisionPayload(decision)) : null;
     }
 
+    if (record.record_type_code === RECORD_TYPES.MOVEMENT) {
+      if (!record.movement_id) return null;
+      const movement = await readValue(`PRODUCE_MOVEMENT/${batchId}/${record.movement_id}`);
+      return movement ? hashPayload(movementPayload(movement)) : null;
+    }
+
     return null; // record types without a recompute rule cannot be verified yet
   }
 
@@ -312,42 +357,60 @@ function createBlockchainService({ db, ledger, now = () => new Date().toISOStrin
       anchored_at: record.anchored_at || null,
       reading_count: record.reading_count ?? null,
       event_id: record.event_id || null,
+      movement_id: record.movement_id || null,
       decision: record.decision || null,
       explorer_url: record.tx_hash ? ledger.explorerUrl(record.tx_hash) : null
     };
 
-    if (record.status !== 'confirmed') {
-      return {
-        ...summary,
-        verification: record.status === 'failed' ? 'failed' : 'pending',
-        error: record.error || null
-      };
-    }
+    // The stored status is only a hint: anyone who can edit the database can change it,
+    // so whatever exists on-chain is always compared.
+    const unconfirmed = record.status === 'confirmed' ? null : {
+      ...summary,
+      verification: record.status === 'failed' ? 'failed' : 'pending',
+      error: record.error || null
+    };
 
     try {
       const recordId = recordIdFor(record.record_type_code, batchId, recordKey);
       const onChain = await ledger.getOnChain(recordId);
       if (!onChain.exists) {
-        return { ...summary, verification: 'missing_on_chain' };
+        return unconfirmed || { ...summary, verification: 'missing_on_chain' };
       }
 
       const currentHash = await recomputeHash(batchId, record);
-      return {
+      const result = {
         ...summary,
         onchain_hash: onChain.dataHash,
         onchain_timestamp: onChain.timestamp,
         current_hash: currentHash,
         verification: currentHash !== null && currentHash === onChain.dataHash ? 'verified' : 'tampered'
       };
+
+      // A decision also commits to the readings and excursions it was based on.
+      if (result.verification === 'verified' && record.record_type_code === RECORD_TYPES.COMPLIANCE_DECISION) {
+        const intact = await evidenceIntact({
+          decision: await readValue(`COMPLIANCE_DECISION/${batchId}`),
+          readings: (await readReadingEntries(batchId)).map(([, reading]) => reading),
+          events: Object.values((await readValue(`COLD_CHAIN_EVENT/${batchId}`)) || {})
+        });
+        if (!intact) {
+          return {
+            ...result,
+            verification: 'tampered',
+            error: 'The readings or excursions behind this decision have changed.'
+          };
+        }
+      }
+      return result;
     } catch (error) {
       console.error('Blockchain verification failed:', error.code || error.name || 'unknown error');
-      return { ...summary, verification: 'unavailable', error: safeErrorMessage(error) };
+      return unconfirmed || { ...summary, verification: 'unavailable', error: safeErrorMessage(error) };
     }
   }
 
   function summarize(records) {
     const states = records.map((record) => record.verification);
-    if (states.some((s) => s === 'tampered' || s === 'missing_on_chain')) return 'tampered';
+    if (states.some((s) => ['tampered', 'missing_on_chain', 'missing_from_database'].includes(s))) return 'tampered';
     if (states.length === 0) return 'not_anchored';
     if (states.some((s) => s === 'unavailable')) return 'unavailable';
     if (states.every((s) => s === 'verified')) return 'verified';
@@ -356,7 +419,33 @@ function createBlockchainService({ db, ledger, now = () => new Date().toISOStrin
     return 'failed';
   }
 
+  // Records the chain holds for this batch that the database no longer knows about.
+  async function findErasedRecords(batchId, chainIds, entries) {
+    const known = new Set(entries.map(([key, record]) => recordIdFor(record.record_type_code, batchId, key)));
+    const erased = [];
+    for (const recordId of chainIds.filter((id) => !known.has(id))) {
+      const onChain = await ledger.getOnChain(recordId);
+      erased.push({
+        record_key: recordId,
+        record_type: RECORD_TYPE_NAMES[onChain.recordType] || 'UNKNOWN',
+        status: 'confirmed',
+        data_hash: onChain.dataHash,
+        verification: 'missing_from_database',
+        error: 'Anchored on the blockchain, but the database no longer has this record.'
+      });
+    }
+    return erased;
+  }
+
   async function verifyBatch(batchId) {
+    // Read the chain first: every record is written to the database before it is sent,
+    // so anything listed on-chain now must already have a database row.
+    let chainIds = null;
+    try {
+      chainIds = await ledger.listBatchRecordIds(deriveKey('batch', batchId));
+    } catch (error) {
+      console.error('Blockchain record listing failed:', error.code || error.name || 'unknown error');
+    }
     const stored = (await readValue(`BLOCKCHAIN_RECORD/${batchId}`)) || {};
     const records = [];
     const entries = Object.entries(stored)
@@ -364,7 +453,19 @@ function createBlockchainService({ db, ledger, now = () => new Date().toISOStrin
     for (const [recordKey, record] of entries) {
       records.push(await verifyRecord(batchId, recordKey, record));
     }
-    return { ledger_enabled: true, overall: summarize(records), records };
+    let complete = chainIds !== null;
+    if (complete) {
+      try {
+        records.push(...await findErasedRecords(batchId, chainIds, entries));
+      } catch (error) {
+        console.error('Blockchain verification failed:', error.code || error.name || 'unknown error');
+        complete = false;
+      }
+    }
+    // Without the on-chain list, erased records cannot be ruled out.
+    let overall = summarize(records);
+    if (!complete && overall !== 'tampered') overall = 'unavailable';
+    return { ledger_enabled: true, overall, records };
   }
 
   return {
@@ -375,6 +476,9 @@ function createBlockchainService({ db, ledger, now = () => new Date().toISOStrin
     startEventAnchor,
     startEventsAnchoring,
     startDecisionAnchor,
+    startMovementAnchor,
+    startMovementsAnchoring,
+    anchorMovement: async (batchId, movementId) => (await startMovementAnchor(batchId, movementId)).done,
     anchorDecision: async (batchId) => (await startDecisionAnchor(batchId)).done,
     anchorEvent: async (batchId, eventId) => (await startEventAnchor(batchId, eventId)).done,
     verifyBatch

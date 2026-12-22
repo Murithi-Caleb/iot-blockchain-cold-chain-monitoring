@@ -1,51 +1,44 @@
-# Preliminary IoT implementation
+# Sensor node
 
-This starter firmware reads temperature and relative humidity from a DHT22 and an analog gas-sensor output on an ESP32. It reports readings above a configurable gas threshold and switches a fan on when temperature stays above its configured upper limit for the configured duration. Temperature and humidity are submitted to the project's existing `POST /api/sensor-data` endpoint.
+`Sensor_Node/Sensor_Node.ino` runs on a NodeMCU (ESP8266) with two DHT11 sensors, gas sensors, a fan relay and status LEDs. Every 5 seconds it sends the average temperature and humidity to the backend. If no sensor works, it sends nothing.
 
-## Hardware and wiring
+## Wiring (GPIO)
 
-| DHT22 | ESP32 |
+| Part | GPIO |
 |---|---|
-| VCC | 3V3 (or the sensor module's supported supply) |
-| GND | GND |
-| DATA | GPIO 4 by default (`DHT_PIN` in `config.h`) |
+| DHT11 #1 data | 14 |
+| DHT11 #2 data | 12 |
+| Gas sensor (analog) | A0 |
+| Gas sensor (digital) | 13 |
+| Fan relay | 5 |
+| Alarm LED | 4 |
+| Wi-Fi LED | 15 |
 
-| Other device | ESP32 connection |
-|---|---|
-| Analog gas sensor output | GPIO 34 by default (`GAS_SENSOR_PIN`) |
-| Fan relay/MOSFET driver input | GPIO 26 by default (`FAN_PIN`) |
-| Gas sensor and driver grounds | ESP32 GND (common ground) |
+Power the fan from its own supply through the relay, never from a GPIO pin. Keep analog inputs within the board's limit.
 
-For a bare DHT22, add a 4.7–10 kΩ pull-up resistor between DATA and VCC. A breakout module may already include one. Confirm the pinout and voltage ratings of the specific module before connecting it.
+## Set up
 
-Drive the fan through a suitably rated transistor/MOSFET or relay module; never power a fan directly from an ESP32 GPIO. Use an external fan supply as required and a flyback diode for a bare DC motor. Ensure the gas module's analog output never exceeds the ESP32 ADC input limit (3.3 V); use a divider or level shifter when required by the module.
+1. In the Arduino IDE install the ESP8266 board package and the libraries **DHT sensor library** (Adafruit) and **Adafruit Unified Sensor**.
+2. In `07_Backend/.env` set `DEVICE_API_KEYS=ESP8266_NODE_01:<key>`.
+3. Copy `Sensor_Node/secrets.example.h` to `Sensor_Node/secrets.h` and set Wi-Fi, the backend's IP address and the same key.
+4. Upload, then open Serial Monitor at 115200 baud.
+5. To change which batch the device reports for, open `http://<device-ip>/` on the same network.
 
-## Build and configure
+## What the backend accepts
 
-1. Install ESP32 board support in Arduino IDE and select the matching ESP32 board and serial port.
-2. Install **DHT sensor library by Adafruit**, **Adafruit Unified Sensor**, and **ArduinoJson** from Library Manager.
-3. Copy `config.example.h` to `config.h` in this folder. Set Wi-Fi credentials, the backend's reachable LAN base URL, a unique device ID, an existing batch ID, the produce-specific `TEMP_MAX_C`, and a calibrated gas-sensor threshold. `config.h` is ignored by Git.
-4. Upload `cold_chain_monitor.ino` and open Serial Monitor at 115200 baud.
-
-The default sample interval is 60 seconds. DHT22 should not be polled faster than its supported sampling rate; adjust `SAMPLE_INTERVAL_MS` only after checking the sensor documentation.
-
-`TEMP_MAX_C` is an example value and must be replaced with the limit for the produce and monitoring context. The fan turns on only after readings remain at or above this threshold for `TEMP_SUSTAINED_MS` (five minutes by default). It turns off at or below `TEMP_MAX_C - TEMP_HYSTERESIS_C` to avoid rapid relay switching. The check runs at the sample interval, so detection and actuation can occur up to one interval after the sustained duration.
-
-`GAS_ALERT_RAW_THRESHOLD` compares raw ESP32 ADC values (12-bit range) and raises a serial alert when reached. Generic analog gas modules such as MQ-series sensors do not provide calibrated CO₂ ppm readings by themselves; warm-up, calibration, cross-sensitivity, and sensor-specific interpretation are required. Use a calibrated CO₂ sensor and conversion method if ppm-level CO₂ measurements are required.
-
-## Backend contract
-
-The sketch sends this shape to `POST <BACKEND_BASE_URL>/api/sensor-data`:
+`POST /api/sensor-data` with header `X-Device-Key` and body:
 
 ```json
-{
-  "device_id": "ESP32-1",
-  "batch_id": "BATCH-...",
-  "temperature": 4.2,
-  "humidity": 78.5
-}
+{ "device_id": "ESP8266_NODE_01", "batch_id": "BATCH-...", "temperature": 4.2, "humidity": 78.5 }
 ```
 
-The sketch also includes `gas_raw_adc`, `gas_alert`, and `fan_on` in its request, but the current backend ignores these additional fields and stores only temperature and humidity. Persisting them requires a separate backend schema/API change. The route requires a valid existing batch ID; create a batch through the application/backend first and use the returned traceability ID. It currently accepts unauthenticated sensor submissions, so use this only in a controlled prototype network. The firmware uses plain HTTP; production or internet-facing use needs authenticated device identity and TLS support.
+A wrong key returns 401, an unknown batch 404, and impossible values 400.
 
-The firmware skips failed temperature/humidity reads and reports network/API errors over Serial. The fan control runs locally even when Wi-Fi is unavailable. It does not retain readings for later delivery after an outage, and it does not yet provide device provisioning, secure credentials storage, calibrated CO₂ ppm measurement, or offline buffering.
+## Limitations
+
+- The connection is plain HTTP, so someone on the same network could capture the key. Use a trusted network for demonstrations.
+- The device status page has no login: anyone on the network can change the batch ID.
+- Readings are not buffered during a Wi-Fi outage.
+- DHT11 is accurate to about ±2 °C and does not read reliably at very high humidity. A DHT22 is recommended.
+- The local fan and alarm limits (2–8 °C, 40–85 %) are set in the sketch and are independent of the backend's threshold profiles.
+- Gas readings are used only for the local alarm and are not sent.

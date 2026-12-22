@@ -28,7 +28,7 @@ function fakeContract() {
     },
     async getRecord(recordId) {
       return store.has(recordId)
-        ? { exists: true, dataHash: store.get(recordId), timestamp: 1700000000n, submitter: '0xabc' }
+        ? { exists: true, recordType: 0n, dataHash: store.get(recordId), timestamp: 1700000000n, submitter: '0xabc' }
         : { exists: false, dataHash: `0x${'0'.repeat(64)}`, timestamp: 0n, submitter: '0x0' };
     }
   };
@@ -43,7 +43,7 @@ describe('ledger adapter', () => {
     assert.match(result.txHash, /^0x/);
     assert.deepEqual(
       await ledger.getOnChain('0x01'),
-      { exists: true, dataHash: '0x03', timestamp: 1700000000, submitter: '0xabc' }
+      { exists: true, dataHash: '0x03', recordType: 0, timestamp: 1700000000, submitter: '0xabc' }
     );
     assert.deepEqual(await ledger.getOnChain('0xmissing'), { exists: false, dataHash: null, timestamp: 0, submitter: null });
     assert.equal(ledger.explorerUrl('0xabc'), 'https://scan.test/tx/0xabc');

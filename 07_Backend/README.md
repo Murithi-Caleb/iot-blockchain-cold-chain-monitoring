@@ -57,11 +57,14 @@ The API prevents an administrator from removing their own admin access and preve
 | `GET` | `/api/batches` | any application role | List registered batches, newest first (capped at 200). |
 | `GET` | `/api/batches/:batchId` | any application role | Look up one batch by traceability ID (`BATCH-<digits>`). Returns 404 if unknown. |
 | `GET` | `/api/batches/:batchId/readings` | any application role | Most recent environmental readings for the batch, oldest to newest. Optional `limit` (default 50, max 500). |
-| `POST` | `/api/sensor-data` | none (unchanged) | Ingest a `device_id`, `batch_id`, `temperature`, `humidity` reading. |
+| `POST` | `/api/sensor-data` | device key (`X-Device-Key`) | Ingest a `device_id`, `batch_id`, `temperature`, `humidity` reading for a registered batch. |
+| `GET` | `/api/batches/:batchId/movements` | any application role | Movement history, oldest first. |
+| `POST` | `/api/batches/:batchId/movements` | `supply_chain_operator` | Record a move: `stage` (`In Storage`, `In Transit`, `Delivered`), `to_location`, optional `transport_unit` and `note`. |
+| `POST` | `/api/batches/:batchId/movements/anchor` | `supply_chain_operator` | Anchor or retry all movements (needs the ledger). |
 
 Batch registration is restricted to supply chain operators; system administrators and traceability users receive `403`. Reading batches is allowed for all three application roles; users with no role receive `403`.
 
-Sensor ingestion remains unauthenticated in this implementation slice; device authentication and device registration are separate follow-up work.
+Each sensor device has its own key, configured in `DEVICE_API_KEYS` (see `.env.example`). With no keys configured, uploads are refused. A batch cannot be moved after delivery or after the buyer's decision. Device registration is not built.
 
 ## Blockchain integrity layer
 
@@ -81,9 +84,9 @@ If `BLOCKCHAIN_RPC_URL`, `BLOCKCHAIN_PRIVATE_KEY` and `BLOCKCHAIN_CONTRACT_ADDRE
 | `POST` | `/api/batches/:batchId/readings-digest` | `supply_chain_operator` | Anchor one fingerprint covering the batch's recorded sensor readings (latest 1000). Returns `400` if there are none. |
 | `GET` | `/api/batches/:batchId/verification` | any application role | Recompute fingerprints and compare with the chain. Returns an overall status and per-record details with transaction links. |
 
-Verification statuses: `verified`, `tampered` (database no longer matches the chain, or the chain record is missing), `partial`, `pending`, `failed`, `not_anchored`, `unavailable` (ledger not configured or unreachable).
+Verification statuses: `verified`, `tampered` (database no longer matches the chain, the chain record is missing, the database has lost an anchored record, or the evidence behind a certificate has changed), `partial`, `pending`, `failed`, `not_anchored`, `unavailable` (ledger not configured or unreachable).
 
-Firebase layout added: `BLOCKCHAIN_RECORD/{batchId}/{recordKey}` stores anchoring status, the fingerprint and the transaction hash. It is an index for the UI only; verification never trusts it.
+Firebase layout added: `BLOCKCHAIN_RECORD/{batchId}/{recordKey}` stores anchoring status, the fingerprint and the transaction hash. It is an index for the UI only; verification lists what the chain holds for the batch and compares both ways. `PRODUCE_MOVEMENT/{batchId}/{movementId}` stores movements (record type 4).
 
 Code map: `blockchain/canonical.js` (deterministic hashing), `blockchain/ledger.js` (ethers adapter), `blockchain/service.js` (anchor/verify logic), `blockchain/abi.js` (contract ABI).
 
@@ -112,11 +115,11 @@ Demo the alerts with the simulator, which now takes the batch ID as an argument:
 node mockSensor.js BATCH-1790981450938 --spike --interval=3
 ```
 
-Limitations: a sensor that goes silent mid-excursion leaves its event open (device-offline detection is not built); `/api/sensor-data` is still unauthenticated.
+Limitations: a sensor that goes silent mid-excursion leaves its event open (device-offline detection is not built).
 
 ## Admin bootstrap scripts
 
-`bootstrapAdmin.js` (preferred, via `npm run bootstrap-admin`) and `forceAdmin.js` both grant the initial administrator. The backend authorizes on the `role` custom claim, so `forceAdmin.js` now sets `role: 'system_admin'` as well as the legacy boolean `system_admin` flag. `forceAdmin.js` contains a hard-coded UID; edit it before use and never commit service-account files.
+`bootstrapAdmin.js` (run through `npm run bootstrap-admin`) grants the initial administrator. The backend authorizes on the `role` custom claim. Never commit service-account files.
 
 ## Run and test
 
@@ -144,4 +147,4 @@ Decisions are stored at `COMPLIANCE_DECISION/{batchId}` (one per batch, never ch
 | `POST /api/batches/:id/compliance` `{decision, note}` | traceability user only |
 | `POST /api/batches/:id/compliance/anchor` | traceability user only: retry anchoring |
 
-Operators and administrators cannot decide. No contract redeploy is needed: only a comment in `ColdChainRegistry.sol` changed (record type 3 was reserved and unused).
+Operators and administrators cannot decide. The certificate's readings and excursions are re-checked on every verification.
