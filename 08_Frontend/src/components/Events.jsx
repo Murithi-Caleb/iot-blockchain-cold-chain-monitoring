@@ -105,7 +105,12 @@ export function EventsTable({ events, showBatch = false, canAcknowledge = false,
       key: 'status',
       header: 'Status',
       render: (event) => (event.status === 'open'
-        ? <StatusBadge variant="warn">Ongoing</StatusBadge>
+        ? (
+          <>
+            <StatusBadge variant="warn">Ongoing</StatusBadge>
+            {event.signal_lost ? <div><StatusBadge variant="danger">Signal lost</StatusBadge></div> : null}
+          </>
+        )
         : <StatusBadge variant="neutral">Resolved</StatusBadge>)
     },
     { key: 'started', header: 'Started', className: 'nowrap', render: (event) => formatDateTime(event.started_at) },
@@ -196,13 +201,14 @@ export function BatchEventsPanel({ batchId }) {
               {open.map((event) => (
                 <div key={event.event_id}>
                   {eventLabel(event)}: peak {event.peak_value} {event.unit} ({crossedLimit(event)}), since {formatDateTime(event.started_at)}.
+                  {event.signal_lost ? ' The sensor has stopped reporting, so it is unknown whether conditions recovered.' : null}
                 </div>
               ))}
             </Notice>
           )}
           {events.length === 0 && !error ? (
             <EmptyState title="No excursions detected">
-              Events appear here when recorded readings leave the batch&apos;s acceptable range. The simulated preview never creates events.
+              Events appear here when recorded readings leave the batch&apos;s acceptable range.
             </EmptyState>
           ) : (
             <EventsTable events={events} canAcknowledge={canAcknowledge} onChanged={reload} />

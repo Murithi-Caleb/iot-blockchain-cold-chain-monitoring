@@ -43,6 +43,32 @@ export function clearToken() {
   }
 }
 
+// Firebase ID tokens expire after one hour, so the copy taken at login has to be renewed
+// while the user is working. Returns the token to send with a request.
+const REFRESH_MARGIN_MS = 5 * 60 * 1000;
+
+export async function refreshStoredToken() {
+  const stored = getStoredToken();
+  const user = auth.currentUser;
+  const claims = stored ? decodeToken(stored) : null;
+  // Firebase shares its sign-in between tabs: never swap in another account's token.
+  if (!user || !claims || user.uid !== claims.user_id) return stored;
+
+  try {
+    const token = await user.getIdToken(claims.exp * 1000 - Date.now() < REFRESH_MARGIN_MS);
+    // The user may have signed out while this was in flight.
+    if (getStoredToken() !== stored) return getStoredToken();
+    if (token !== stored) storeToken(token);
+    return token;
+  } catch {
+    // Offline or revoked. The backend rejects a token that is no longer valid.
+    return stored;
+  }
+}
+
+// Pages that are only being watched make no route changes, so renew on a timer too.
+setInterval(refreshStoredToken, 60 * 1000);
+
 // One-line message shown on the login page (for example after a session expires).
 export function setAuthNotice(message) {
   try {

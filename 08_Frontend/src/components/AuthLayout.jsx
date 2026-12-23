@@ -1,4 +1,4 @@
-// Two-panel layout for the login and sign-up screens.
+// Two-panel layout for the login screen.
 export default function AuthLayout({ children }) {
   return (
     <div className="auth">

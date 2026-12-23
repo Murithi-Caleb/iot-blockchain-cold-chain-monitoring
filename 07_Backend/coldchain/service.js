@@ -24,7 +24,10 @@ const MAX_NOTE_LENGTH = 280;
 
 const byStartedDesc = (a, b) => String(b.started_at).localeCompare(String(a.started_at));
 
-function createColdChainService({ db, now = () => new Date().toISOString() }) {
+// `signalLostAfterMs` (optional): an open event whose batch has sent nothing for longer than
+// this is reported with `signal_lost: true`. It stays open, because silence does not show
+// that conditions recovered. The flag is computed when reading and never stored.
+function createColdChainService({ db, now = () => new Date().toISOString(), signalLostAfterMs = null }) {
   if (!db) throw new Error('createColdChainService requires a database.');
 
   // One queue per batch. Readings, acknowledgements and anything else that rewrites a
@@ -148,8 +151,15 @@ function createColdChainService({ db, now = () => new Date().toISOString() }) {
 
   // ---- Reading events -----------------------------------------------------
 
+  function withSignalState(event) {
+    if (signalLostAfterMs === null || event.status !== 'open') return event;
+    // The first in-range reading of a recovery is newer than the last out-of-range one.
+    const lastReading = Math.max(Date.parse(event.last_reading_at) || 0, Date.parse(event.recovery_started_at) || 0);
+    return { ...event, signal_lost: Date.parse(now()) - lastReading > signalLostAfterMs };
+  }
+
   async function listBatchEvents(batchId) {
-    return Object.values((await readValue(`COLD_CHAIN_EVENT/${batchId}`)) || {}).sort(byStartedDesc);
+    return Object.values((await readValue(`COLD_CHAIN_EVENT/${batchId}`)) || {}).sort(byStartedDesc).map(withSignalState);
   }
 
   // Events across all batches, newest first. Reads the whole COLD_CHAIN_EVENT node, which
@@ -169,7 +179,7 @@ function createColdChainService({ db, now = () => new Date().toISOString() }) {
     }[status];
 
     const capped = Math.min(Math.max(Number(limit) || 100, 1), MAX_EVENTS_LISTED);
-    return all.filter(matches).sort(byStartedDesc).slice(0, capped);
+    return all.filter(matches).sort(byStartedDesc).slice(0, capped).map(withSignalState);
   }
 
   // Records that a person has seen and taken responsibility for an alert. Allowed while the

@@ -1,0 +1,20 @@
+
+> 10_blockchain@1.0.0 test
+> hardhat test
+
+
+
+  ColdChainRegistry
+    ✔ makes the deployer the owner and an authorised writer (2111ms)
+    ✔ anchors a record and emits RecordAnchored (233ms)
+    ✔ lists every record anchored for a batch (131ms)
+    ✔ reports unknown records as non-existent (119ms)
+    ✔ verifyRecord distinguishes matching and tampered hashes (104ms)
+    ✔ never allows a record to be overwritten (163ms)
+    ✔ rejects empty hashes and unknown record types (61ms)
+    ✔ only authorised writers can anchor (95ms)
+    ✔ only the owner can manage writers and ownership (87ms)
+
+
+  9 passing (3s)
+

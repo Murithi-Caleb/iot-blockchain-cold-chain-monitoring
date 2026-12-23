@@ -177,3 +177,22 @@ describe('Blockchain API without a ledger', () => {
     assert.equal(digest.status, 503);
   });
 });
+
+describe('Batch registration input', () => {
+  beforeEach(() => start(false));
+
+  it('refuses missing, oversized or impossible details', async () => {
+    for (const body of [
+      { ...BATCH, produce_type: '   ' },
+      { ...BATCH, produce_type: { name: 'Avocado' } },
+      { ...BATCH, source_location: 'x'.repeat(121) },
+      { ...BATCH, quantity: -5 },
+      { ...BATCH, quantity: 'many' }
+    ]) {
+      const response = await request('/api/batches', {
+        token: 'operator-token', method: 'POST', body: JSON.stringify(body)
+      });
+      assert.equal(response.status, 400, JSON.stringify(body));
+    }
+  });
+});

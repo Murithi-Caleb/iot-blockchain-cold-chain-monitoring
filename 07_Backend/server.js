@@ -15,8 +15,9 @@ const { createComplianceService } = require('./compliance/service');
 const { createComplianceRouter } = require('./compliance/routes');
 const { createMovementService } = require('./movement/service');
 const { createMovementRouter } = require('./movement/routes');
+const { DEFAULT_OFFLINE_AFTER_MS, createDeviceService, parseOfflineAfter } = require('./devices/service');
+const { createDeviceRouter } = require('./devices/routes');
 const {
-  deviceKeyMatches,
   nextTimestamp,
   parseDeviceKeys,
   validateReading
@@ -24,14 +25,16 @@ const {
 
 // `ledger` is optional. When it is null/omitted the blockchain features are switched
 // off and every other endpoint behaves exactly as before.
-// `deviceKeys` maps device IDs to their secret keys; without any, sensor uploads are refused.
-function createApp({ auth, db, ledger = null, deviceKeys = new Map() }) {
+// `deviceKeys` maps the IDs of unregistered devices (from .env) to their secret keys.
+// `offlineAfterMs` is how long a device may stay silent before it counts as offline.
+function createApp({ auth, db, ledger = null, deviceKeys = new Map(), offlineAfterMs = DEFAULT_OFFLINE_AFTER_MS }) {
   if (!auth || !db) {
     throw new Error('Firebase Auth and Realtime Database instances are required.');
   }
 
   const blockchain = ledger ? createBlockchainService({ db, ledger }) : null;
-  const coldChain = createColdChainService({ db });
+  const coldChain = createColdChainService({ db, signalLostAfterMs: offlineAfterMs });
+  const devices = createDeviceService({ db, envKeys: deviceKeys, offlineAfterMs });
   const compliance = createComplianceService({ db, blockchain });
   const movement = createMovementService({ db });
 
@@ -94,9 +97,13 @@ function createApp({ auth, db, ledger = null, deviceKeys = new Map() }) {
   // Batch IDs are generated server-side as BATCH-<timestamp>; reject anything else
   // before it is used as a Realtime Database path segment.
   const BATCH_ID_PATTERN = /^BATCH-\d{1,20}$/;
+  const MAX_TEXT_LENGTH = 120;
   const MAX_LISTED_BATCHES = 200;
   const DEFAULT_READINGS = 50;
   const MAX_READINGS = 500;
+
+  const isShortText = (value) => typeof value === 'string'
+    && value.trim().length > 0 && value.length <= MAX_TEXT_LENGTH;
 
   app.get('/api/auth/me', createAuthMiddleware(auth), (req, res) => {
     res.json({
@@ -115,11 +122,13 @@ function createApp({ auth, db, ledger = null, deviceKeys = new Map() }) {
     try {
       const { produce_type, quantity, source_location } = req.body;
 
-      if (!produce_type || !quantity || !source_location) {
-        return res.status(400).json({ error: 'Missing required batch details.' });
+      if (!isShortText(produce_type) || !isShortText(source_location) || !(Number(quantity) > 0)
+        || !Number.isFinite(Number(quantity))) {
+        return res.status(400).json({ error: 'Missing or invalid batch details.' });
       }
 
-      const batch_id = `BATCH-${Date.now()}`;
+      // Unique even when two batches are registered in the same millisecond.
+      const batch_id = `BATCH-${nextTimestamp()}`;
       const registration_date = new Date().toISOString();
       const batchData = {
         batch_id,
@@ -222,6 +231,14 @@ function createApp({ auth, db, ledger = null, deviceKeys = new Map() }) {
     requireBatchViewer,
     requireSystemAdmin,
     coldChain
+  }));
+
+  // --- Sensor devices: registration, connection status and outages -------------
+  app.use('/api', createDeviceRouter({
+    authMiddleware: createAuthMiddleware(auth),
+    requireBatchViewer,
+    requireSystemAdmin,
+    devices
   }));
 
   // --- Buyer compliance decisions ---------------------------------------------
@@ -369,10 +386,7 @@ function createApp({ auth, db, ledger = null, deviceKeys = new Map() }) {
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const { device_id, batch_id, temperature, humidity } = body;
 
-      if (deviceKeys.size === 0) {
-        return res.status(503).json({ error: 'No sensor devices are configured on this server.' });
-      }
-      if (!deviceKeyMatches(deviceKeys, device_id, req.get('x-device-key'))) {
+      if (!(await devices.authenticate(device_id, req.get('x-device-key')))) {
         console.warn('Rejected a sensor upload with a missing or wrong device key.');
         return res.status(401).json({ error: 'Unknown device or wrong device key.' });
       }
@@ -398,6 +412,8 @@ function createApp({ auth, db, ledger = null, deviceKeys = new Map() }) {
       };
 
       await db.ref(`ENVIRONMENTAL_READING/${batch_id}/${reading_id}`).set(sensorData);
+
+      runInBackground(devices.recordContact(device_id, batch_id, recorded_at));
 
       // Check the reading against the batch's threshold profile and open, update or
       // resolve cold-chain events. This runs after the reading is safely stored and in the
@@ -449,6 +465,7 @@ function createApp({ auth, db, ledger = null, deviceKeys = new Map() }) {
   });
 
   app.locals.settleBackgroundJobs = settleBackgroundJobs;
+  app.locals.checkForOutages = devices.checkForOutages;
 
   return app;
 }
@@ -462,13 +479,19 @@ if (require.main === module) {
       : 'Blockchain ledger disabled (set BLOCKCHAIN_RPC_URL, BLOCKCHAIN_PRIVATE_KEY and BLOCKCHAIN_CONTRACT_ADDRESS to enable).');
     const deviceKeys = parseDeviceKeys(process.env.DEVICE_API_KEYS);
     if (deviceKeys.size === 0) {
-      console.warn('No DEVICE_API_KEYS configured: sensor uploads will be refused.');
+      console.log('No DEVICE_API_KEYS configured: only devices registered by an administrator can upload.');
     }
-    const app = createApp({ auth, db, ledger, deviceKeys });
+    const offlineAfterMs = parseOfflineAfter(process.env.DEVICE_OFFLINE_AFTER_SECONDS);
+    const app = createApp({ auth, db, ledger, deviceKeys, offlineAfterMs });
     const port = process.env.PORT || 5000;
     app.listen(port, () => {
       console.log(`Cold Chain Backend running on port ${port}`);
     });
+    setInterval(() => {
+      app.locals.checkForOutages().catch((error) => {
+        console.error('Outage check failed:', error.code || error.name || 'unknown error');
+      });
+    }, Math.min(offlineAfterMs / 2, 15_000));
   } catch (error) {
     console.error('Unable to start Cold Chain Backend:', error.message);
     process.exitCode = 1;

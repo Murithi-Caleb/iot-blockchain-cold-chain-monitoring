@@ -182,7 +182,7 @@ void postReading() {
   else {
     postsFail++;
     if (code <= 0) lastNote = "backend unreachable (check IP, port, firewall, same Wi-Fi)";
-    else if (code == 401) lastNote = "device key rejected (compare DEVICE_KEY with DEVICE_API_KEYS)";
+    else if (code == 401) lastNote = "device key rejected (check DEVICE_KEY and that the device is active)";
     else if (code == 404) lastNote = "batch not registered (check the batch ID)";
     else if (code == 400) lastNote = "backend rejected the data (check the batch ID and sensors)";
     else lastNote = "unexpected backend reply";

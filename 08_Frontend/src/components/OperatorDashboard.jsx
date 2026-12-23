@@ -5,6 +5,8 @@ import { formatDateTime, isSameLocalDay } from '../lib/format';
 import useBatches from '../lib/useBatches';
 import useEvents from '../lib/useEvents';
 import { produceKey } from '../lib/thresholds';
+import { useOpenOutages } from '../lib/useDevices';
+import { OfflineSensorsNotice } from './Devices';
 import { EventsTable, EventsView, useCanAcknowledge } from './Events';
 import DashboardLayout from './layout/DashboardLayout';
 import BatchLabel from './BatchLabel';
@@ -57,6 +59,7 @@ export default function OperatorDashboard() {
 
 function OperatorOverview({ batches, loading, error, onNavigate }) {
   const attention = useEvents({ status: 'attention', limit: 50, intervalMs: 10000 });
+  const sensors = useOpenOutages();
   const canAcknowledge = useCanAcknowledge();
   const stats = useMemo(() => {
     const now = new Date();
@@ -80,6 +83,7 @@ function OperatorOverview({ batches, loading, error, onNavigate }) {
       />
       <div className="stack">
         {error && <Notice variant="danger">{error}</Notice>}
+        <OfflineSensorsNotice outages={sensors.outages} showBatch />
         <div className="stat-grid">
           <StatCard label="Registered batches" value={loading ? '…' : stats.total} meta="Most recent 200 shown" />
           <StatCard label="In transit" value={loading ? '…' : stats.inTransit} meta="Current batch status" />
@@ -93,6 +97,11 @@ function OperatorOverview({ batches, loading, error, onNavigate }) {
             label="Awaiting acknowledgement"
             value={attention.error ? null : attention.loading ? '…' : attention.events.filter((e) => !e.acknowledged).length}
             meta="Not yet acknowledged"
+          />
+          <StatCard
+            label="Sensors offline"
+            value={sensors.error ? null : sensors.loading ? '…' : sensors.outages.length}
+            meta="Stopped reporting mid-batch"
           />
         </div>
         <Panel
