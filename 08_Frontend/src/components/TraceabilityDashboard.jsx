@@ -12,6 +12,8 @@ import {
 } from '../lib/telemetry';
 import DashboardLayout from './layout/DashboardLayout';
 import { BatchEventsPanel } from './Events';
+import { OfflineSensorsNotice } from './Devices';
+import { useOpenOutages } from '../lib/useDevices';
 import MovementPanel from './MovementPanel';
 import CompliancePanel from './CompliancePanel';
 import { useBatchThresholds } from '../lib/thresholds';
@@ -274,6 +276,7 @@ function BatchRecord({ rawId }) {
 
 // Recorded environmental conditions of one batch.
 function EnvironmentalPanel({ batchId }) {
+  const outages = useOpenOutages().outages.filter((outage) => outage.batch_id === batchId);
   const recorded = useRecordedReadings(batchId);
   const limits = useBatchThresholds(batchId);
   const thresholds = limits.thresholds || DEFAULT_THRESHOLDS;
@@ -310,6 +313,7 @@ function EnvironmentalPanel({ batchId }) {
     >
       <div className="stack">
         {recorded.error && <Notice variant="warning">{recorded.error}</Notice>}
+        <OfflineSensorsNotice outages={outages} />
         {outOfRange && (
           <Notice variant="warning" title="Latest reading is outside the acceptable range">
             Check the values below against the {tempRange.min}–{tempRange.max} {tempRange.unit} and {humRange.min}–{humRange.max}{humRange.unit} range.

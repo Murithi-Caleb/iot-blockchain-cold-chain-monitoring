@@ -1,0 +1,396 @@
+◇ injected env (6) from .env
+Rejected API request without a bearer token: GET /users
+Rejected API request with an invalid Firebase ID token: auth/invalid-id-token
+▶ System Admin API
+  ✔ requires a valid system administrator for admin and batch-management routes (1093.273ms)
+System administrator action: {
+  action: 'create_user',
+  actor_uid: 'admin-1',
+  target_uid: 'created-1',
+  role: 'supply_chain_operator'
+}
+System administrator action: {
+  action: 'update_user',
+  actor_uid: 'admin-1',
+  target_uid: 'created-1',
+  changed_fields: [ 'role', 'disabled' ]
+}
+System administrator action: {
+  action: 'delete_user',
+  actor_uid: 'admin-1',
+  target_uid: 'created-1'
+}
+  ✔ provisions, lists, updates, and deletes users without returning their password (211.4345ms)
+  ✔ prevents administrators from demoting, disabling, or deleting their own account (65.2039ms)
+Rejected API request without a bearer token: POST /api/batches
+  ✔ restricts batch registration to supply chain operators and accepts readings only from a known device (146.3332ms)
+Rejected API request without a bearer token: GET /api/batches
+Rejected API request without a bearer token: GET /api/batches/BATCH-1000
+  ✔ lets every provisioned role read batches but rejects anonymous and role-less users (209.2513ms)
+Rejected API request without a bearer token: GET /api/batches/BATCH-1000/readings
+  ✔ returns the most recent environmental readings for a batch in chronological order (81.9988ms)
+  ✔ rejects invalid user roles and weak initial passwords (44.2432ms)
+✔ System Admin API (1858.7993ms)
+◇ injected env (6) from .env
+▶ Blockchain API with a ledger
+  ✔ anchors a new batch in the background and verifies it (875.8302ms)
+  ✔ reports tampering with the stored batch (223.9134ms)
+Blockchain anchoring failed: Error
+  ✔ keeps a batch registration successful when anchoring fails, and allows a retry (157.3206ms)
+Rejected API request without a bearer token: POST /api/batches/BATCH-1797973965843/anchor
+Rejected API request without a bearer token: POST /api/batches/BATCH-1797973965843/readings-digest
+  ✔ restricts anchoring to operators (272.345ms)
+Rejected API request without a bearer token: GET /api/batches/BATCH-1/verification
+  ✔ validates the batch ID and existence (115.6982ms)
+  ✔ anchors a digest of the recorded readings and detects an edited reading (108.321ms)
+✔ Blockchain API with a ledger (1758.7351ms)
+▶ Blockchain API without a ledger
+  ✔ still registers batches and reports the ledger as unavailable (91.9952ms)
+✔ Blockchain API without a ledger (93.568ms)
+▶ Batch registration input
+  ✔ refuses missing, oversized or impossible details (115.342ms)
+✔ Batch registration input (116.2217ms)
+▶ canonical hashing
+  ✔ produces identical output regardless of key order (5.6401ms)
+  ✔ ignores undefined members but keeps nulls and array order (0.68ms)
+  ✔ rejects values that cannot be hashed deterministically (2.3506ms)
+  ✔ returns a 0x-prefixed 32-byte hex hash that changes with any edit (3.6658ms)
+  ✔ is stable: a known payload always hashes to the same value (0.577ms)
+  ✔ derives distinct, deterministic keys (0.754ms)
+  ✔ hashes only the immutable batch registration fields (0.6306ms)
+  ✔ keeps record type codes aligned with the contract (5.656ms)
+✔ canonical hashing (26.8339ms)
+▶ ledger adapter
+  ✔ anchors, then reads the record back (17.0646ms)
+  ✔ sends transactions one at a time to avoid nonce clashes (58.5783ms)
+  ✔ keeps working after a failed transaction (39.0628ms)
+  ✔ applies fee overrides when configured and returns null explorer URL otherwise (13.1146ms)
+✔ ledger adapter (134.0433ms)
+▶ batch registration anchoring
+  ✔ anchors a registration hash and verifies it (45.2722ms)
+  ✔ detects tampering with the stored batch (10.6238ms)
+  ✔ detects a deleted batch record (3.5584ms)
+  ✔ does not flag legitimate status changes (3.0692ms)
+  ✔ is idempotent once confirmed (15.1073ms)
+  ✔ never overwrites a confirmed record, even if the batch was edited since (4.0467ms)
+  ✔ rejects unknown batches (2.5891ms)
+✔ batch registration anchoring (92.883ms)
+Blockchain anchoring failed: Error
+▶ failure handling
+  ✔ records a failed attempt without leaking provider details, then retries successfully (9.3097ms)
+  ✔ adopts a record that is already on-chain instead of sending a second transaction (9.6036ms)
+Blockchain anchoring failed: HASH_CONFLICT
+  ✔ refuses to adopt an on-chain record with a different fingerprint (3.7823ms)
+Blockchain record listing failed: Error
+Blockchain verification failed: Error
+  ✔ reports the ledger as unavailable when the chain cannot be read (3.8294ms)
+  ✔ flags a record that is missing from the chain (2.2867ms)
+  ✔ reports not_anchored when nothing has been anchored (0.8294ms)
+✔ failure handling (31.4453ms)
+▶ readings digest anchoring
+  ✔ anchors one fingerprint for many readings and verifies it (8.6021ms)
+  ✔ detects an edited reading (3.1787ms)
+  ✔ detects a deleted reading (2.8601ms)
+  ✔ detects a reading inserted inside the anchored range (14.7808ms)
+  ✔ ignores readings added after the anchored range, and a later digest covers them (12.8521ms)
+  ✔ refuses to anchor a batch with no readings (0.9979ms)
+  ✔ combines registration and digest results (38.0359ms)
+✔ readings digest anchoring (82.6383ms)
+▶ concurrent anchoring
+  ✔ sends one transaction and keeps the record confirmed when anchoring overlaps (10.3338ms)
+✔ concurrent anchoring (11.1784ms)
+▶ cold-chain event anchoring
+  ✔ anchors a resolved event and verifies it (5.461ms)
+  ✔ refuses events that do not exist or are still open (1.1149ms)
+  ✔ detects tampering with each protected field (170.0575ms)
+  ✔ detects a deleted event (24.6528ms)
+  ✔ does not flag acknowledgements, notes or working fields (3.2964ms)
+  ✔ anchors every resolved event of a batch, skips open ones, and is repeatable (45.9055ms)
+  ✔ reports a clear error when there is nothing to anchor (1.2359ms)
+Blockchain anchoring failed: Error
+  ✔ retries a failed event anchor (18.9393ms)
+  ✔ keeps registration, readings and events as separate verified records (81.9379ms)
+✔ cold-chain event anchoring (365.8004ms)
+◇ injected env (6) from .env
+Rejected API request without a bearer token: GET /thresholds
+System administrator action: {
+  action: 'save_threshold_profile',
+  actor_uid: 'admin-1',
+  profile_key: 'avocado'
+}
+▶ threshold API
+  ✔ lets every role read and only administrators change thresholds (496.1929ms)
+System administrator action: {
+  action: 'save_threshold_profile',
+  actor_uid: 'admin-1',
+  profile_key: 'avocado'
+}
+System administrator action: {
+  action: 'delete_threshold_profile',
+  actor_uid: 'admin-1',
+  profile_key: 'avocado'
+}
+  ✔ validates input and protects the default profile (218.5349ms)
+✔ threshold API (721.1422ms)
+System administrator action: {
+  action: 'save_threshold_profile',
+  actor_uid: 'admin-1',
+  profile_key: 'avocado'
+}
+▶ excursion events from sensor ingestion
+  ✔ turns out-of-range readings into one event and resolves it (226.9564ms)
+  ✔ refuses readings for a batch that was never registered (49.4902ms)
+Rejected API request without a bearer token: GET /events
+  ✔ filters alerts across batches and lets only operators acknowledge (264.8536ms)
+  ✔ reports 503 for event anchoring when no ledger is configured (46.4744ms)
+✔ excursion events from sensor ingestion (589.8854ms)
+▶ cold-chain events on the blockchain
+  ✔ anchors a resolved event automatically and detects tampering (116.6243ms)
+  ✔ does not anchor an event that is still open (77.0831ms)
+Blockchain anchoring failed: Error
+  ✔ retries a failed event anchor from the operator endpoint (188.0052ms)
+✔ cold-chain events on the blockchain (383.9173ms)
+▶ checkValue / severityFor
+  ✔ treats the limits themselves as in range (7.5265ms)
+  ✔ is a warning up to the margin and critical beyond it (3.6378ms)
+✔ checkValue / severityFor (20.3918ms)
+▶ excursion state machine
+  ✔ does nothing for in-range readings (6.5477ms)
+  ✔ opens one event at the first out-of-range reading (1.6075ms)
+  ✔ keeps one event while the excursion continues and tracks the peak (1.4114ms)
+  ✔ escalates severity to critical and never back down (1.0286ms)
+  ✔ stays a warning when the deviation never exceeds the margin (3.0695ms)
+  ✔ resolves only after the required consecutive in-range readings (4.8323ms)
+  ✔ treats a brief dip back into range as the same excursion (3.6877ms)
+  ✔ starts a new event after a resolved one (2.2091ms)
+  ✔ closes the old event and opens a new one when the direction flips (1.2026ms)
+  ✔ keeps temperature and humidity events independent (7.5319ms)
+  ✔ judges each metric against its own range and unit (0.3939ms)
+  ✔ uses the limits of the supplied profile (0.5603ms)
+  ✔ ignores unusable readings (0.4349ms)
+  ✔ does not modify the objects it is given (0.9095ms)
+✔ excursion state machine (43.6293ms)
+▶ eventDurationMs
+  ✔ measures resolved events to their end and open events to the last reading (0.665ms)
+✔ eventDurationMs (1.2939ms)
+▶ profileKeyFor
+  ✔ turns produce names into stable slugs (4.4186ms)
+  ✔ returns null when nothing usable remains (2.7005ms)
+  ✔ caps the length without leaving a trailing dash (3.4222ms)
+  ✔ is idempotent, so a key maps to itself (0.8892ms)
+✔ profileKeyFor (18.9385ms)
+▶ validateProfileInput
+  ✔ accepts a complete produce profile and rounds to 2 decimals (5.7178ms)
+  ✔ accepts the default profile without a produce type (0.733ms)
+  ✔ rejects a produce type on the default profile (1.7452ms)
+  ✔ requires a produce type that matches the key (1.1308ms)
+  ✔ rejects unknown fields, non-objects and non-numbers (2.382ms)
+  ✔ enforces sane bounds and min < max (1.129ms)
+✔ validateProfileInput (14.9393ms)
+▶ resolveProfile
+  ✔ prefers the produce profile (1.3714ms)
+  ✔ falls back to the stored default, then the built-in default (1.9318ms)
+  ✔ copes with a batch that has no usable produce type (0.6115ms)
+  ✔ does not let a produce literally named "default" hijack the default profile (0.4242ms)
+✔ resolveProfile (5.4404ms)
+▶ threshold profiles
+  ✔ reports the built-in default until one is saved (14.3501ms)
+  ✔ saves, lists and deletes profiles and records who changed them (72.2207ms)
+  ✔ rejects invalid input without writing anything (1.6872ms)
+  ✔ chooses the right profile per batch (4.2104ms)
+✔ threshold profiles (96.9364ms)
+▶ evaluating readings
+  ✔ stores nothing for in-range readings (4.921ms)
+  ✔ skips readings for batches that are not registered (3.1545ms)
+  ✔ opens, extends and resolves an event in the database (2.9279ms)
+  ✔ applies the produce profile configured by the administrator (1.095ms)
+  ✔ does not rewrite an open event with new limits retroactively (15.12ms)
+  ✔ creates exactly one event when many readings arrive at the same time (3.3582ms)
+  ✔ keeps batches independent of each other (2.5382ms)
+  ✔ keeps working after a failed evaluation (1.5485ms)
+✔ evaluating readings (36.704ms)
+▶ listing and acknowledging events
+  ✔ lists events across batches, newest first, with filters (7.6489ms)
+  ✔ lists the events of one batch (2.8941ms)
+  ✔ acknowledges once, keeps the first acknowledgement and drops it from the attention list (3.4426ms)
+  ✔ keeps the acknowledgement when an open event later changes (1.21ms)
+  ✔ rejects unknown events and bad notes (1.4842ms)
+✔ listing and acknowledging events (17.6377ms)
+◇ injected env (6) from .env
+Rejected API request without a bearer token: POST /batches/BATCH-1797973971777/compliance
+Rejected API request without a bearer token: GET /batches/BATCH-1797973971777/compliance
+▶ compliance API
+  ✔ lets only the traceability role decide, and every role read (514.5693ms)
+Compliance decision: {
+  batch_id: 'BATCH-1797973972117',
+  decision: 'accepted',
+  actor_uid: 'tr-1'
+}
+  ✔ shows the checks, issues a certificate and anchors it (173.5832ms)
+Compliance decision: {
+  batch_id: 'BATCH-1797973972280',
+  decision: 'rejected',
+  actor_uid: 'tr-1'
+}
+  ✔ returns the failed checks when acceptance is not allowed, and records a rejection (135.6771ms)
+  ✔ validates the batch ID and reports unknown batches (83.0734ms)
+Compliance decision: {
+  batch_id: 'BATCH-1797973972489',
+  decision: 'accepted',
+  actor_uid: 'tr-1'
+}
+  ✔ retries anchoring only for the traceability role and only with a ledger (95.4414ms)
+Compliance decision: {
+  batch_id: 'BATCH-1797973972584',
+  decision: 'accepted',
+  actor_uid: 'tr-1'
+}
+  ✔ stores decisions without a ledger and reports the integrity check as skipped (74.157ms)
+✔ compliance API (1082.3361ms)
+▶ eligibility checks
+  ✔ rejects unknown batches (22.2687ms)
+  ✔ passes for a verified batch with readings and no excursions (29.399ms)
+  ✔ fails without any readings (15.0313ms)
+  ✔ fails while an excursion is still open (5.4927ms)
+  ✔ fails for an unacknowledged critical excursion until it is acknowledged and anchored (42.6396ms)
+  ✔ does not block on an unacknowledged warning once its event is anchored (31.719ms)
+  ✔ fails when the batch was tampered with after anchoring (9.4002ms)
+  ✔ skips the integrity check when the ledger is off (1.8503ms)
+✔ eligibility checks (175.7054ms)
+▶ recording decisions
+  ✔ issues a certificate that commits to the evidence (9.6732ms)
+  ✔ refuses acceptance when conditions are not met and explains which (4.7202ms)
+  ✔ allows rejection even when conditions fail, and records that (4.2601ms)
+  ✔ requires a reason to reject and validates input (30.3201ms)
+  ✔ makes the decision final (8.4391ms)
+  ✔ records exactly one decision when two arrive together (8.2439ms)
+  ✔ works without a ledger (stored, not anchored) (4.3262ms)
+✔ recording decisions (71.8435ms)
+▶ decision anchoring
+  ✔ anchors and verifies a decision as its own record (48.1339ms)
+  ✔ detects a decision edited in the database (15.9359ms)
+  ✔ detects an edited note and a deleted decision (15.0431ms)
+  ✔ refuses to anchor when no decision exists (3.1629ms)
+✔ decision anchoring (83.3685ms)
+◇ injected env (6) from .env
+Rejected API request without a bearer token: POST /devices
+Rejected API request without a bearer token: PATCH /devices/NODE-1
+Rejected API request without a bearer token: POST /devices/NODE-1/key
+System administrator action: { action: 'register_device', actor_uid: 'ad-1', device_id: 'NODE-1' }
+Rejected API request without a bearer token: GET /device-outages
+▶ device API
+  ✔ lets only administrators manage devices and every role view them (624.069ms)
+System administrator action: { action: 'register_device', actor_uid: 'ad-1', device_id: 'NODE-1' }
+Rejected a sensor upload with a missing or wrong device key.
+System administrator action: {
+  action: 'replace_device_key',
+  actor_uid: 'ad-1',
+  device_id: 'NODE-1'
+}
+Rejected a sensor upload with a missing or wrong device key.
+System administrator action: { action: 'update_device', actor_uid: 'ad-1', device_id: 'NODE-1' }
+Rejected a sensor upload with a missing or wrong device key.
+  ✔ accepts readings with the issued key until it is replaced or the device deactivated (157.8436ms)
+System administrator action: { action: 'register_device', actor_uid: 'ad-1', device_id: 'NODE-1' }
+Sensor device offline: {
+  device_id: 'NODE-1',
+  batch_id: 'BATCH-1000',
+  last_seen_at: '2026-12-22T21:12:53.713Z'
+}
+  ✔ flags an excursion whose sensor went silent, keeps it open, and recovers (475.4682ms)
+✔ device API (1267.8789ms)
+Sensor device offline: {
+  device_id: 'NODE-1',
+  batch_id: 'BATCH-1000',
+  last_seen_at: '2026-12-01T08:00:00.000Z'
+}
+Sensor device offline: {
+  device_id: 'NODE-1',
+  batch_id: 'BATCH-1000',
+  last_seen_at: '2026-12-01T08:01:31.000Z'
+}
+Sensor device offline: {
+  device_id: 'ENV-1',
+  batch_id: 'BATCH-1000',
+  last_seen_at: '2026-12-01T08:00:00.000Z'
+}
+Sensor device offline: {
+  device_id: 'NODE-1',
+  batch_id: 'BATCH-1000',
+  last_seen_at: '2026-12-01T08:00:00.000Z'
+}
+Sensor device offline: {
+  device_id: 'NODE-1',
+  batch_id: 'BATCH-1000',
+  last_seen_at: '2026-12-01T08:00:00.000Z'
+}
+▶ device registration
+  ✔ stores the details and only a hash of the key (16.7953ms)
+  ✔ refuses duplicates, unsafe IDs and bad details (9.5956ms)
+  ✔ accepts only the current key of an active device (4.896ms)
+  ✔ lets registration override a .env key, so deactivation locks the device out (2.31ms)
+  ✔ updates only the fields given (5.1506ms)
+✔ device registration (44.4126ms)
+▶ offline detection
+  ✔ reports online, then offline once the limit is passed (4.3466ms)
+  ✔ records one outage per silence and closes it on reconnection (101.3776ms)
+  ✔ monitors .env devices too, and ignores devices that never connected (3.9062ms)
+  ✔ does not blame devices for time the backend was down (9.6562ms)
+  ✔ stays quiet for finished batches and deactivated devices (6.3477ms)
+  ✔ validates its settings (1.6846ms)
+✔ offline detection (129.0775ms)
+◇ injected env (6) from .env
+Compliance decision: {
+  batch_id: 'BATCH-1797973974106',
+  decision: 'accepted',
+  actor_uid: 'tr-1'
+}
+▶ readings behind a certificate
+  ✔ detects an edited reading (402.1743ms)
+Compliance decision: {
+  batch_id: 'BATCH-1797973974334',
+  decision: 'accepted',
+  actor_uid: 'tr-1'
+}
+  ✔ detects a deleted reading (104.1702ms)
+Compliance decision: {
+  batch_id: 'BATCH-1797973974441',
+  decision: 'accepted',
+  actor_uid: 'tr-1'
+}
+  ✔ stays verified when the sensor keeps reporting afterwards (155.0952ms)
+✔ readings behind a certificate (667.0893ms)
+▶ erased or disguised records
+  ✔ detects an excursion deleted together with its index row (93.3832ms)
+  ✔ still compares a record whose status was changed to hide an edit (74.0995ms)
+Blockchain record listing failed: Error
+  ✔ does not report "verified" when the chain cannot be listed (31.1526ms)
+✔ erased or disguised records (199.9942ms)
+Rejected a sensor upload with a missing or wrong device key.
+Rejected a sensor upload with a missing or wrong device key.
+Rejected a sensor upload with a missing or wrong device key.
+▶ sensor uploads
+  ✔ requires the right key for the device (75.3418ms)
+  ✔ rejects impossible values and malformed batch IDs (142.6681ms)
+  ✔ keeps every reading that arrives at the same moment (92.1288ms)
+  ✔ refuses weak or malformed key configuration (10.9093ms)
+✔ sensor uploads (322.4478ms)
+▶ produce movement
+  ✔ records a chain of locations, updates the status and anchors each step (221.8533ms)
+  ✔ detects an edited movement (60.2657ms)
+  ✔ allows only operators to record, with valid input (77.901ms)
+Compliance decision: {
+  batch_id: 'BATCH-1797973975507',
+  decision: 'accepted',
+  actor_uid: 'tr-1'
+}
+  ✔ stops after delivery or a buyer decision (122.1121ms)
+✔ produce movement (483.1236ms)
+ℹ tests 167
+ℹ suites 34
+ℹ pass 167
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 17438.6427

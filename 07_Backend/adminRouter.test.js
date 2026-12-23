@@ -293,7 +293,7 @@ describe('System Admin API', () => {
       })
     });
     assert.equal(sensorResponse.status, 201);
-    assert.equal(databaseWrites.length, 2);
+    assert.equal(databaseWrites.filter((write) => write.path.startsWith('ENVIRONMENTAL_READING/')).length, 1);
   });
 
   it('lets every provisioned role read batches but rejects anonymous and role-less users', async () => {

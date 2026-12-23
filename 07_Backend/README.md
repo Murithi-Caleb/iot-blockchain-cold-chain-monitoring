@@ -64,7 +64,25 @@ The API prevents an administrator from removing their own admin access and preve
 
 Batch registration is restricted to supply chain operators; system administrators and traceability users receive `403`. Reading batches is allowed for all three application roles; users with no role receive `403`.
 
-Each sensor device has its own key, configured in `DEVICE_API_KEYS` (see `.env.example`). With no keys configured, uploads are refused. A batch cannot be moved after delivery or after the buyer's decision. Device registration is not built.
+Each sensor device has its own upload key (see the next section). A batch cannot be moved after delivery or after the buyer's decision.
+
+## Sensor devices
+
+An administrator registers each device in the dashboard (**Devices**). The server generates its upload key, shows it once and stores only a SHA-256 hash. Devices listed in `DEVICE_API_KEYS` (`.env`) also work without registration; once a device is registered, its `.env` key is ignored.
+
+| Method | Route | Role | Purpose |
+|---|---|---|---|
+| `GET` | `/api/devices` | any app role | Devices with connection state (`online`, `offline`, `never_connected`), last contact and last batch. |
+| `POST` | `/api/devices` | `system_admin` | Register: `device_id`, `sensor_type`, `location`, optional `unit` and `installed_on` (`YYYY-MM-DD`). Returns `device_key` once. |
+| `PATCH` | `/api/devices/:deviceId` | `system_admin` | Change details, or `status` (`active`, `inactive`). An inactive device cannot upload. |
+| `POST` | `/api/devices/:deviceId/key` | `system_admin` | Replace the upload key. The old one stops working at once. |
+| `GET` | `/api/device-outages?status=` | any app role | Periods of silence, newest first. `status`: `all`, `open`, `resolved`. |
+
+**Offline detection.** A device that sends no reading for `DEVICE_OFFLINE_AFTER_SECONDS` (default 60) is offline. The server checks at least every 15 seconds and records an outage, which closes when the device reports again. No outage is raised for a deactivated device, for a batch that was delivered or decided, or for time the backend itself was down.
+
+**Silence during an excursion.** The event stays open and is returned with `signal_lost: true`: missing data does not show that conditions recovered, so the batch cannot be accepted. It resolves after 2 in-range readings, from the same device or a replacement reporting for that batch. If no sensor can report again, the buyer can only reject the batch.
+
+Firebase layout: `IOT_DEVICE/{deviceId}` (details, key hash), `DEVICE_STATUS/{deviceId}` (last contact), `DEVICE_OUTAGE/{deviceId}/{outageId}`.
 
 ## Blockchain integrity layer
 
@@ -115,7 +133,7 @@ Demo the alerts with the simulator, which now takes the batch ID as an argument:
 node mockSensor.js BATCH-1790981450938 --spike --interval=3
 ```
 
-Limitations: a sensor that goes silent mid-excursion leaves its event open (device-offline detection is not built).
+Limitations: outages are not anchored on the blockchain and are not one of the buyer's acceptance checks, so a gap in the readings outside an excursion does not block a certificate.
 
 ## Admin bootstrap scripts
 

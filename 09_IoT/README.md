@@ -19,7 +19,7 @@ Power the fan from its own supply through the relay, never from a GPIO pin. Keep
 ## Set up
 
 1. In the Arduino IDE install the ESP8266 board package and the libraries **DHT sensor library** (Adafruit) and **Adafruit Unified Sensor**.
-2. In `07_Backend/.env` set `DEVICE_API_KEYS=ESP8266_NODE_01:<key>`.
+2. In the admin dashboard open **Devices**, register `ESP8266_NODE_01` (the sketch's `DEVICE_ID`) and copy the key it shows. Without registration, set `DEVICE_API_KEYS=ESP8266_NODE_01:<key>` in `07_Backend/.env` instead.
 3. Copy `Sensor_Node/secrets.example.h` to `Sensor_Node/secrets.h` and set Wi-Fi, the backend's IP address and the same key.
 4. Upload, then open Serial Monitor at 115200 baud.
 5. To change which batch the device reports for, open `http://<device-ip>/` on the same network.

@@ -1,13 +1,13 @@
 import axios from 'axios';
 import { API_BASE_URL } from './config';
-import { clearToken, getStoredToken, setAuthNotice } from './auth';
+import { clearToken, refreshStoredToken, setAuthNotice } from './auth';
 
-// Shared axios client. Attaches the Firebase ID token stored at login as a Bearer
+// Shared axios client. Attaches the current Firebase ID token as a Bearer
 // token (same contract as before: Authorization: Bearer <token>).
 const api = axios.create({ baseURL: API_BASE_URL, timeout: 15000 });
 
-api.interceptors.request.use((config) => {
-  const token = getStoredToken();
+api.interceptors.request.use(async (config) => {
+  const token = await refreshStoredToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }

@@ -4,6 +4,8 @@
 const crypto = require('node:crypto');
 
 const MIN_KEY_LENGTH = 16;
+// Device IDs are used as Realtime Database path segments, so only safe characters are allowed.
+const DEVICE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 // Physical range of a DHT22; anything outside it is a fault or a forged reading.
 const LIMITS = Object.freeze({
   temperature: Object.freeze({ min: -40, max: 80 }),
@@ -20,6 +22,9 @@ function parseDeviceKeys(text = '') {
     if (separator < 1 || !deviceId || key.length < MIN_KEY_LENGTH) {
       // The entry itself is not printed: it may contain a key.
       throw new Error(`DEVICE_API_KEYS entries must be "deviceId:key" with a key of at least ${MIN_KEY_LENGTH} characters.`);
+    }
+    if (!DEVICE_ID_PATTERN.test(deviceId)) {
+      throw new Error('Device IDs in DEVICE_API_KEYS may contain only letters, digits, hyphens and underscores (64 at most).');
     }
     keys.set(deviceId, key);
   }
@@ -55,4 +60,4 @@ function nextTimestamp() {
   return lastTimestamp;
 }
 
-module.exports = { LIMITS, deviceKeyMatches, nextTimestamp, parseDeviceKeys, validateReading };
+module.exports = { DEVICE_ID_PATTERN, LIMITS, deviceKeyMatches, nextTimestamp, parseDeviceKeys, validateReading };

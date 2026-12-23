@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import api, { getErrorMessage } from '../lib/api';
 import { getSession, ROLES, ROLE_LABELS } from '../lib/auth';
 import { formatDateTime } from '../lib/format';
+import { useDevices } from '../lib/useDevices';
+import DeviceManagement from './Devices';
 import ThresholdProfiles from './ThresholdProfiles';
 import DashboardLayout from './layout/DashboardLayout';
 import PageHeader from './ui/PageHeader';
@@ -16,8 +18,8 @@ const NAV_ITEMS = [
   { id: 'overview', label: 'Dashboard' },
   { id: 'users', label: 'Users' },
   { id: 'thresholds', label: 'Threshold Profiles' },
+  { id: 'devices', label: 'Devices' },
   { heading: 'Planned modules' },
-  { id: 'devices', label: 'Devices', planned: true },
   { id: 'activity', label: 'System Activity', planned: true },
   { id: 'settings', label: 'Settings', planned: true }
 ];
@@ -29,6 +31,10 @@ const PROVISIONABLE_ROLES = [ROLES.OPERATOR, ROLES.TRACEABILITY];
 export default function AdminDashboard() {
   const session = useMemo(() => getSession(), []);
   const [view, setView] = useState('overview');
+
+  const deviceSource = useDevices();
+  const registeredDevices = deviceSource.devices.filter((d) => d.registered);
+  const offlineDevices = deviceSource.devices.filter((d) => d.status === 'active' && d.connection === 'offline').length;
 
   const [users, setUsers] = useState([]);
   const [usersLoading, setUsersLoading] = useState(true);
@@ -230,7 +236,11 @@ export default function AdminDashboard() {
               <StatCard label="Traceability users" value={usersLoading ? '…' : counts.traceability} meta="Authorized lookup accounts" />
               <StatCard label="Produce batches" value={batchCount} meta={batchCount === null ? '' : 'Registered in the system'} />
               <StatCard label="Open alerts" value={openAlerts} meta={openAlerts === null ? '' : 'Ongoing excursions'} />
-              <StatCard label="Registered devices" value={null} meta="Device registration is planned" />
+              <StatCard
+                label="Registered devices"
+                value={deviceSource.loading ? '…' : deviceSource.error ? null : registeredDevices.length}
+                meta={deviceSource.loading || deviceSource.error ? '' : `${offlineDevices} device${offlineDevices === 1 ? '' : 's'} offline`}
+              />
             </div>
 
             <Panel
@@ -265,6 +275,16 @@ export default function AdminDashboard() {
             description="Acceptable temperature and humidity ranges per produce type. Excursions outside these ranges become cold-chain events."
           />
           <ThresholdProfiles />
+        </>
+      )}
+
+      {view === 'devices' && (
+        <>
+          <PageHeader
+            title="Devices"
+            description="Register sensor devices, issue their upload keys and see which ones are reporting."
+          />
+          <DeviceManagement source={deviceSource} />
         </>
       )}
 
